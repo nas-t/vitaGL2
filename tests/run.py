@@ -28,6 +28,13 @@ def compile_shaders():
         if f.suffix in (".vert", ".frag"):
             subprocess.run([compiler, "--relaxed", str(f), "-o", str(f) + ".gxp"], check=True)
             print(f.name)
+    # GLSL ES 1.00: both stages must be known, so that the varyings get the same places
+    for v in sorted((ROOT / "tests/shaders/es100").glob("*.vert")):
+        f = v.with_suffix(".frag")
+        for this, other in ((v, f), (f, v)):
+            subprocess.run([compiler, "--es100", "--pair", str(other), str(this), "-o", str(this) + ".gxp"], check=True)
+        subprocess.run([compiler, "--check", str(v) + ".gxp", str(f) + ".gxp"], check=True)
+        print(v.stem, "(GLSL ES 1.00)")
 
 
 def link():
@@ -37,7 +44,7 @@ def link():
     if failed:
         sys.exit(1)
     header = ["/* made by run.py */"]
-    for f in sorted((ROOT / "tests/shaders").glob("*.gxp")):
+    for f in sorted((ROOT / "tests/shaders").rglob("*.gxp")):
         data = f.read_bytes()
         name = f.name.replace(".gxp", "").replace(".", "_")
         header.append(f"static const unsigned char {name}[] __attribute__((aligned(16))) = {{{','.join(map(str, data))}}};")

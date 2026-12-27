@@ -12,6 +12,15 @@ glAttachShader, glLinkProgram, glUseProgram    (as always)
 
 `glShaderBinary` is something else: it reads the format that `vglGetShaderBinary` writes.
 
+Shaders of OpenGL ES 2.0 applications (GLSL ES 1.00) need vita-shaderc from commit `05d1e7f` on:
+
+```
+vita-shaderc --es100 --pair shader.frag shader.vert -o shader_v.gxp
+vita-shaderc --es100 --pair shader.vert shader.frag -o shader_f.gxp
+```
+
+`--pair` names the other stage, so that the varyings get the same places.
+
 `tests/shaders` has examples; `python tests/run.py --shaders` compiles them again (`VITA_SHADERC` names the program).
 
 | Feature | State in the tests on the PC |
@@ -22,15 +31,15 @@ glAttachShader, glLinkProgram, glUseProgram    (as always)
 | Uniform blocks, `glGetUniformBlockIndex` | works; vitaGL crashed. The name of the GXP parameter is used for block and instance |
 | `glGetUniform*` | works, matrices count as arrays of vectors |
 | Program binaries | works |
-| GLSL ES 1.00 (`attribute`, `varying`, `gl_FragColor`, `texture2D`) | **rejected by vita-shaderc**, it accepts only GLSL 4.50 and SPIR-V |
+| GLSL ES 1.00 (`attribute`, `varying`, `gl_FragColor`, `texture2D`) | works with `--es100`: attributes, uniforms, arrays, two samplers |
+| GLSL ES 1.00 names that are keywords of GLSL 4.50, for example `sample` | the GXP says `vsc_es_sample`; vitaGL2 does not find it under the old name yet |
+| `gl_FragCoord` in GLSL ES 1.00 | counts from the top (warning of the compiler); vitaGL2 does not correct that for GXPs, not tested |
 | Drawing | not tested, the PC tests do not draw |
 
 ## What vita-shaderc needs next
 
-1. A front end for GLSL ES 1.00: `attribute` and `varying` with matching locations in both stages, `gl_FragColor`,
-   `texture2D` and the like, shaders without `#version`. Without it no existing GLES 2.0 application can use it.
-2. Reflection next to the GXP: which parameters are matrices, names of blocks and their members.
-3. A package with a version that holds both stages, the reflection and the version of the compiler, so that vitaGL2
+1. Reflection next to the GXP: which parameters are matrices, names of blocks and their members.
+2. A package with a version that holds both stages, the reflection and the version of the compiler, so that vitaGL2
    can refuse files it does not understand.
 
 These belong in vita-shaderc, not here: vitaGL2 gets no second GLSL compiler. The GLSL to Cg translator of vitaGL

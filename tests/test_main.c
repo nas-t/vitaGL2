@@ -402,9 +402,56 @@ static void precision(void) {
 	ERROR(GL_INVALID_ENUM);
 }
 
+/* Shaders in GLSL ES 1.00, compiled with vita-shaderc --es100 --pair */
+static void es100_shaders(void) {
+	start();
+	GLuint p = glCreateProgram();
+	glAttachShader(p, LOAD_VERTEX(es_vert));
+	glAttachShader(p, LOAD_FRAGMENT(es_frag));
+	glBindAttribLocation(p, 0, "aUv");
+	glBindAttribLocation(p, 1, "aPos");
+	glLinkProgram(p);
+	EQUAL(glGetAttribLocation(p, "aUv"), 0);
+	EQUAL(glGetAttribLocation(p, "aPos"), 1);
+	glUseProgram(p);
+	float m[16], turn[4] = {1, 2, 3, 4}, w[3] = {5, 6, 7};
+	for (int i = 0; i < 16; i++) m[i] = i + 1;
+	glUniformMatrix4fv(glGetUniformLocation(p, "uMvp"), 1, GL_FALSE, m);
+	glUniformMatrix2fv(glGetUniformLocation(p, "uTurn"), 1, GL_FALSE, turn);
+	glUniform1fv(glGetUniformLocation(p, "uWeights"), 3, w);
+	GLint base = glGetUniformLocation(p, "uBase"), light = glGetUniformLocation(p, "uLight"), unit;
+	CHECK(base != -1 && light != -1 && base != light);
+	glUniform1i(base, 0);
+	glUniform1i(light, 1);
+	glGetUniformiv(p, light, &unit);
+	EQUAL(unit, 1);
+	static const GLubyte texel[4];
+	GLuint t[2];
+	glGenTextures(2, t);
+	for (int i = 0; i < 2; i++) {
+		glActiveTexture(GL_TEXTURE0 + i);
+		glBindTexture(GL_TEXTURE_2D, t[i]);
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, texel);
+	}
+	static const float quad[4 * 5];
+	glEnableVertexAttribArray(0);
+	glEnableVertexAttribArray(1);
+	glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 20, quad);
+	glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 20, quad + 3);
+	int before = test_gxm.draws;
+	glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+	ERROR(GL_NO_ERROR);
+	EQUAL(test_gxm.draws, before + 1);
+	const float *v = test_gxm.vertex_uniforms, *f = test_gxm.fragment_uniforms;
+	CHECK(!memcmp(v, m, sizeof(m)));
+	CHECK(v[16] == 1 && v[17] == 2 && v[20] == 3 && v[21] == 4);
+	CHECK(f[0] == 5 && f[4] == 6 && f[8] == 7);
+}
+
 #define T(x) {#x, x}
 const test_case test_cases[] = {
 	T(init), T(link_basic), T(uniforms_reach_gxm), T(uniform_arrays), T(uniform_block), T(first_error_stays),
 	T(link_without_shaders), T(info_log_is_terminated), T(link_again), T(source_can_be_replaced),
 	T(delete_program_frees_all), T(bad_names), T(program_binary), T(detach), T(link_with_other_shader),
-	T(read_uniforms), T(buffer_names), T(texture_parameters), T(renderbuffer_parameters), T(precision), {0}};
+	T(read_uniforms), T(buffer_names), T(texture_parameters), T(renderbuffer_parameters), T(precision),
+	T(es100_shaders), {0}};
