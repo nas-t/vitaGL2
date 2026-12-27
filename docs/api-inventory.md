@@ -5,26 +5,13 @@ what is known about that is in `gles2-gaps.md`.
 
 ## OpenGL ES 2.0
 
-126 of 142 functions have code. The others:
+139 of 142 functions have code. The others:
 
 | Function | State | Place |
 |---|---|---|
 | `glBlendColor` | **missing** |  |
 | `glCompressedTexSubImage2D` | **missing** |  |
-| `glDetachShader` | **missing** |  |
-| `glGenBuffers` | declared, definition not found |  |
-| `glGenFramebuffers` | declared, definition not found |  |
-| `glGenTextures` | declared, definition not found |  |
-| `glGetRenderbufferParameteriv` | **missing** |  |
-| `glGetShaderPrecisionFormat` | **missing** |  |
-| `glGetTexParameterfv` | **missing** |  |
-| `glGetTexParameteriv` | **missing** |  |
-| `glGetUniformfv` | **missing** |  |
-| `glGetUniformiv` | **missing** |  |
-| `glIsBuffer` | **missing** |  |
 | `glSampleCoverage` | **missing** |  |
-| `glTexParameterfv` | **missing** |  |
-| `glValidateProgram` | **missing** |  |
 
 ## Other GL functions (238)
 

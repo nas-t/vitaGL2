@@ -442,22 +442,27 @@ extern GLboolean prim_is_non_native; // Flag for when a primitive not supported 
 	}
 #endif
 
+// The first error is kept until glGetError returns it
+#define VGL_RECORD_ERROR(x) \
+	if (vgl_error == GL_NO_ERROR) \
+		vgl_error = x;
+
 // Error set funcs
 #define SET_GL_ERROR(x) \
 	vgl_log("%s:%d: %s set %s\n", __FILE__, __LINE__, __func__, #x); \
-	vgl_error = x; \
+	VGL_RECORD_ERROR(x) \
 	return;
 #define SET_GL_ERROR_WITH_RET(x, y) \
 	vgl_log("%s:%d: %s set %s\n", __FILE__, __LINE__, __func__, #x); \
-	vgl_error = x; \
+	VGL_RECORD_ERROR(x) \
 	return y;
 #define SET_GL_ERROR_WITH_VALUE(x, y) \
 	vgl_log("%s:%d: %s set %s (%s: 0x%X)\n", __FILE__, __LINE__, __func__, #x, #y, y); \
-	vgl_error = x; \
+	VGL_RECORD_ERROR(x) \
 	return;
 #define SET_GL_ERROR_WITH_RET_AND_VALUE(x, y, z) \
 	vgl_log("%s:%d: %s set %s (%s: 0x%X)\n", __FILE__, __LINE__, __func__, #x, #z, z); \
-	vgl_error = x; \
+	VGL_RECORD_ERROR(x) \
 	return y;
 
 extern size_t max_vcache_size;
@@ -631,6 +636,9 @@ typedef struct {
 typedef struct {
 	GLboolean active;
 	GLboolean wants_stencil;
+	GLenum format;
+	GLsizei width;
+	GLsizei height;
 } renderbuffer;
 
 // Sampler object struct
@@ -685,6 +693,8 @@ typedef struct {
 	GLboolean scratch;
 #endif
 	GLboolean mapped;
+	void *prev; // Chain of all buffer objects, needed by glIsBuffer
+	void *next;
 } vbo;
 
 // VAO struct

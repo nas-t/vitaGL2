@@ -24,6 +24,7 @@
 #include <string.h>
 
 #include "shared.h"
+#include "utils/glsl_utils.h"
 
 #define COMPRESSED_TEXTURE_FORMATS_NUM 27 // The number of supported texture formats
 
@@ -211,6 +212,34 @@ const GLubyte *glGetString(GLenum name) {
 		return "1.00 ES";
 	default:
 		SET_GL_ERROR_WITH_RET_AND_VALUE(GL_INVALID_ENUM, NULL, name)
+	}
+}
+
+void glGetShaderPrecisionFormat(GLenum shaderType, GLenum precisionType, GLint *range, GLint *precision) {
+#ifndef SKIP_ERROR_HANDLING
+	if (shaderType != GL_VERTEX_SHADER && shaderType != GL_FRAGMENT_SHADER) {
+		SET_GL_ERROR_WITH_VALUE(GL_INVALID_ENUM, shaderType)
+	}
+#endif
+
+	// Precision qualifiers are ignored by default: everything is calculated with 32 bits.
+	// With vglUseLowPrecision, everything has 16 bits instead.
+	switch (precisionType) {
+	case GL_LOW_FLOAT:
+	case GL_MEDIUM_FLOAT:
+	case GL_HIGH_FLOAT:
+		range[0] = range[1] = glsl_precision_low ? 15 : 127;
+		*precision = glsl_precision_low ? 10 : 23;
+		break;
+	case GL_LOW_INT:
+	case GL_MEDIUM_INT:
+	case GL_HIGH_INT:
+		range[0] = glsl_precision_low ? 15 : 31;
+		range[1] = glsl_precision_low ? 14 : 30;
+		*precision = 0;
+		break;
+	default:
+		SET_GL_ERROR_WITH_VALUE(GL_INVALID_ENUM, precisionType)
 	}
 }
 

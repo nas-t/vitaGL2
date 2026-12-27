@@ -30,7 +30,7 @@ UseProgram ValidateProgram VertexAttrib1f VertexAttrib1fv VertexAttrib2f VertexA
 VertexAttrib4f VertexAttrib4fv VertexAttribPointer Viewport""".split()
 
 header = (ROOT / "source/vitaGL.h").read_text(encoding="utf-8")
-code = {f.name: f.read_text(encoding="utf-8") for f in sorted((ROOT / "source").glob("*.c"))}
+code = {f.name: f.read_text(encoding="utf-8").replace("inline __attribute__((always_inline)) ", "") for f in sorted((ROOT / "source").glob("*.c"))}
 
 
 def where(name):

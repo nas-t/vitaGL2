@@ -519,6 +519,21 @@ extern "C" {
 #define GL_ATC_RGBA_EXPLICIT_ALPHA_AMD                  0x8C93
 #define GL_FRAMEBUFFER_BINDING                          0x8CA6
 #define GL_RENDERBUFFER_BINDING                         0x8CA7
+#define GL_RENDERBUFFER_WIDTH                           0x8D42
+#define GL_RENDERBUFFER_HEIGHT                          0x8D43
+#define GL_RENDERBUFFER_INTERNAL_FORMAT                 0x8D44
+#define GL_RENDERBUFFER_RED_SIZE                        0x8D50
+#define GL_RENDERBUFFER_GREEN_SIZE                      0x8D51
+#define GL_RENDERBUFFER_BLUE_SIZE                       0x8D52
+#define GL_RENDERBUFFER_ALPHA_SIZE                      0x8D53
+#define GL_RENDERBUFFER_DEPTH_SIZE                      0x8D54
+#define GL_RENDERBUFFER_STENCIL_SIZE                    0x8D55
+#define GL_LOW_FLOAT                                    0x8DF0
+#define GL_MEDIUM_FLOAT                                 0x8DF1
+#define GL_HIGH_FLOAT                                   0x8DF2
+#define GL_LOW_INT                                      0x8DF3
+#define GL_MEDIUM_INT                                   0x8DF4
+#define GL_HIGH_INT                                     0x8DF5
 #define GL_READ_FRAMEBUFFER                             0x8CA8
 #define GL_DRAW_FRAMEBUFFER                             0x8CA9
 #define GL_READ_FRAMEBUFFER_BINDING                     0x8CAA
@@ -765,6 +780,7 @@ void glDepthMask(GLboolean flag);
 void glDepthRange(GLdouble nearVal, GLdouble farVal);
 void glDepthRangef(GLfloat nearVal, GLfloat farVal);
 void glDepthRangex(GLfixed nearVal, GLfixed farVal);
+void glDetachShader(GLuint prog, GLuint shad);
 void glDisable(GLenum cap);
 void glDisableClientState(GLenum array);
 void glDisableVertexAttribArray(GLuint index);
@@ -829,19 +845,26 @@ void glGetProgramiv(GLuint program, GLenum pname, GLint *params);
 void glGetQueryiv(GLenum target, GLenum pname, GLint *params);
 void glGetQueryObjectiv(GLuint id, GLenum pname, GLint *params);
 void glGetQueryObjectuiv(GLuint id, GLenum pname, GLuint *params);
+void glGetRenderbufferParameteriv(GLenum target, GLenum pname, GLint *params);
 void glGetShaderInfoLog(GLuint handle, GLsizei maxLength, GLsizei *length, GLchar *infoLog);
 void glGetShaderiv(GLuint handle, GLenum pname, GLint *params);
+void glGetShaderPrecisionFormat(GLenum shaderType, GLenum precisionType, GLint *range, GLint *precision);
 void glGetShaderSource(GLuint handle, GLsizei bufSize, GLsizei *length, GLchar *source);
 const GLubyte *glGetString(GLenum name);
 const GLubyte *glGetStringi(GLenum name, GLuint index);
 void glGetTexEnviv(GLenum target, GLenum pname, GLint *params);
+void glGetTexParameterfv(GLenum target, GLenum pname, GLfloat *params);
+void glGetTexParameteriv(GLenum target, GLenum pname, GLint *params);
 GLuint glGetUniformBlockIndex(GLuint prog, const GLchar *uniformBlockName);
 GLint glGetUniformLocation(GLuint prog, const GLchar *name);
 void glGetVertexAttribfv(GLuint index, GLenum pname, GLfloat *params);
 void glGetVertexAttribiv(GLuint index, GLenum pname, GLint *params);
+void glGetUniformfv(GLuint prog, GLint location, GLfloat *params);
+void glGetUniformiv(GLuint prog, GLint location, GLint *params);
 void glGetVertexAttribPointerv(GLuint index, GLenum pname, void **pointer);
 void glHint(GLenum target, GLenum mode);
 void glInterleavedArrays(GLenum format, GLsizei stride, const void *pointer);
+GLboolean glIsBuffer(GLuint buffer);
 GLboolean glIsEnabled(GLenum cap);
 GLboolean glIsFramebuffer(GLuint fb);
 GLboolean glIsProgram(GLuint program);
@@ -984,6 +1007,7 @@ void glTexEnvxv(GLenum target, GLenum pname, GLfixed *param);
 void glTexImage1D(GLenum target, GLint level, GLint internalFormat, GLsizei width, GLint border, GLenum format, GLenum type, const GLvoid *data);
 void glTexImage2D(GLenum target, GLint level, GLint internalFormat, GLsizei width, GLsizei height, GLint border, GLenum format, GLenum type, const GLvoid *data);
 void glTexParameterf(GLenum target, GLenum pname, GLfloat param);
+void glTexParameterfv(GLenum target, GLenum pname, const GLfloat *param);
 void glTexParameteri(GLenum target, GLenum pname, GLint param);
 void glTexParameteriv(GLenum target, GLenum pname, GLint *param);
 void glTexParameterx(GLenum target, GLenum pname, GLfixed param);
@@ -1023,6 +1047,7 @@ void glUniformMatrix4fv(GLint location, GLsizei count, GLboolean transpose, cons
 GLboolean glUnmapBuffer(GLenum target);
 GLboolean glUnmapNamedBuffer(GLuint buffer);
 void glUseProgram(GLuint program);
+void glValidateProgram(GLuint prog);
 void glVertex2d(GLdouble x, GLdouble y);
 void glVertex2f(GLfloat x, GLfloat y);
 void glVertex2i(GLint x, GLint y);

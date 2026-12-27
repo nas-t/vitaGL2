@@ -271,6 +271,8 @@ void glGenRenderbuffers(GLsizei n, GLuint *ids) {
 			ids[j++] = (GLuint)&renderbuffers[i];
 			renderbuffers[i].active = GL_TRUE;
 			renderbuffers[i].wants_stencil = GL_FALSE;
+			renderbuffers[i].format = GL_RGBA4;
+			renderbuffers[i].width = renderbuffers[i].height = 0;
 		}
 		if (j >= n) {
 			break;
@@ -450,32 +452,61 @@ void glNamedFramebufferRenderbuffer(GLuint target, GLenum attachment, GLenum ren
 	}
 }
 
+void glNamedRenderbufferStorage(GLuint target, GLenum internalformat, GLsizei width, GLsizei height);
+
 void glRenderbufferStorage(GLenum target, GLenum internalformat, GLsizei width, GLsizei height) {
 	THREAD_SAFE()
 
 #ifndef SKIP_ERROR_HANDLING
 	if (target != GL_RENDERBUFFER) {
 		SET_GL_ERROR_WITH_VALUE(GL_INVALID_ENUM, target)
-	}
-	if (width < 0 || height < 0) {
+	} else if (width < 0 || height < 0) {
 		SET_GL_ERROR(GL_INVALID_VALUE)
+	} else if (!active_rb) {
+		SET_GL_ERROR(GL_INVALID_OPERATION)
 	}
 #endif
 
-	switch (internalformat) {
-	case GL_STENCIL_INDEX8:
-	case GL_DEPTH24_STENCIL8:
-	case GL_DEPTH32F_STENCIL8:
-		active_rb->wants_stencil = GL_TRUE;
+	glNamedRenderbufferStorage((GLuint)active_rb, internalformat, width, height);
+}
+
+void glGetRenderbufferParameteriv(GLenum target, GLenum pname, GLint *params) {
+	THREAD_SAFE()
+
+#ifndef SKIP_ERROR_HANDLING
+	if (target != GL_RENDERBUFFER) {
+		SET_GL_ERROR_WITH_VALUE(GL_INVALID_ENUM, target)
+	} else if (!active_rb) {
+		SET_GL_ERROR(GL_INVALID_OPERATION)
+	}
+#endif
+
+	// Depth is always stored as 32 bit float, no matter which format the application asked for
+	GLboolean has_storage = active_rb->width && active_rb->height;
+	switch (pname) {
+	case GL_RENDERBUFFER_WIDTH:
+		*params = active_rb->width;
 		break;
-	case GL_DEPTH_COMPONENT:
-	case GL_DEPTH_COMPONENT16:
-	case GL_DEPTH_COMPONENT24:
-	case GL_DEPTH_COMPONENT32:
-	case GL_DEPTH_COMPONENT32F:
+	case GL_RENDERBUFFER_HEIGHT:
+		*params = active_rb->height;
+		break;
+	case GL_RENDERBUFFER_INTERNAL_FORMAT:
+		*params = active_rb->format;
+		break;
+	case GL_RENDERBUFFER_RED_SIZE:
+	case GL_RENDERBUFFER_GREEN_SIZE:
+	case GL_RENDERBUFFER_BLUE_SIZE:
+	case GL_RENDERBUFFER_ALPHA_SIZE:
+		*params = 0;
+		break;
+	case GL_RENDERBUFFER_DEPTH_SIZE:
+		*params = has_storage && active_rb->format != GL_STENCIL_INDEX8 ? 32 : 0;
+		break;
+	case GL_RENDERBUFFER_STENCIL_SIZE:
+		*params = has_storage && active_rb->wants_stencil ? 8 : 0;
 		break;
 	default:
-		SET_GL_ERROR_WITH_VALUE(GL_INVALID_ENUM, internalformat)
+		SET_GL_ERROR_WITH_VALUE(GL_INVALID_ENUM, pname)
 	}
 }
 
@@ -484,6 +515,7 @@ void glNamedRenderbufferStorage(GLuint target, GLenum internalformat, GLsizei wi
 
 	renderbuffer *rb = (renderbuffer *)target;
 	switch (internalformat) {
+	case GL_STENCIL_INDEX8:
 	case GL_DEPTH24_STENCIL8:
 	case GL_DEPTH32F_STENCIL8:
 		rb->wants_stencil = GL_TRUE;
@@ -493,10 +525,14 @@ void glNamedRenderbufferStorage(GLuint target, GLenum internalformat, GLsizei wi
 	case GL_DEPTH_COMPONENT24:
 	case GL_DEPTH_COMPONENT32:
 	case GL_DEPTH_COMPONENT32F:
+		rb->wants_stencil = GL_FALSE;
 		break;
 	default:
 		SET_GL_ERROR_WITH_VALUE(GL_INVALID_ENUM, internalformat)
 	}
+	rb->format = internalformat;
+	rb->width = width;
+	rb->height = height;
 }
 
 inline void glFramebufferTexture2D(GLenum target, GLenum attachment, GLenum textarget, GLuint tex_id, GLint level) {

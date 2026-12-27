@@ -2190,6 +2190,75 @@ void glTextureParameterf(GLuint tex_id, GLenum pname, GLfloat param) {
 	_glTexParameteri(tex, GL_TEXTURE_2D, pname, (GLint)param);
 }
 
+void glTexParameterfv(GLenum target, GLenum pname, const GLfloat *param) {
+	glTexParameterf(target, pname, param[0]);
+}
+
+void glGetTexParameteriv(GLenum target, GLenum pname, GLint *params) {
+	THREAD_SAFE()
+
+	texture_unit *tex_unit = &texture_units[server_texture_unit];
+	int texture2d_idx;
+#ifndef SKIP_ERROR_HANDLING
+	// The faces of a cubemap have no parameters of their own
+	if (target >= GL_TEXTURE_CUBE_MAP_POSITIVE_X && target <= GL_TEXTURE_CUBE_MAP_NEGATIVE_Z) {
+		SET_GL_ERROR_WITH_VALUE(GL_INVALID_ENUM, target)
+	}
+#endif
+	resolve_tex_target(target, SET_GL_ERROR_WITH_VALUE(GL_INVALID_ENUM, target));
+	texture *tex = &texture_slots[texture2d_idx];
+
+	SceGxmTextureAddrMode mode;
+	switch (pname) {
+	case GL_TEXTURE_MAG_FILTER:
+		*params = tex->mag_filter == SCE_GXM_TEXTURE_FILTER_POINT ? GL_NEAREST : GL_LINEAR;
+		return;
+	case GL_TEXTURE_MIN_FILTER:
+		if (!tex->use_mips) {
+			*params = tex->min_filter == SCE_GXM_TEXTURE_FILTER_POINT ? GL_NEAREST : GL_LINEAR;
+		} else if (tex->mip_filter == SCE_GXM_TEXTURE_MIP_FILTER_DISABLED) {
+			*params = tex->min_filter == SCE_GXM_TEXTURE_FILTER_POINT ? GL_NEAREST_MIPMAP_NEAREST : GL_LINEAR_MIPMAP_NEAREST;
+		} else {
+			*params = tex->min_filter == SCE_GXM_TEXTURE_FILTER_POINT ? GL_NEAREST_MIPMAP_LINEAR : GL_LINEAR_MIPMAP_LINEAR;
+		}
+		return;
+	case GL_TEXTURE_WRAP_S:
+		mode = tex->u_mode;
+		break;
+	case GL_TEXTURE_WRAP_T:
+		mode = tex->v_mode;
+		break;
+	default:
+		SET_GL_ERROR_WITH_VALUE(GL_INVALID_ENUM, pname)
+	}
+
+	if (target == GL_TEXTURE_CUBE_MAP) { // Cubemaps are always clamped
+		mode = SCE_GXM_TEXTURE_ADDR_CLAMP;
+	}
+	switch (mode) {
+	case SCE_GXM_TEXTURE_ADDR_MIRROR:
+		*params = GL_MIRRORED_REPEAT;
+		break;
+	case SCE_GXM_TEXTURE_ADDR_MIRROR_CLAMP:
+		*params = GL_MIRROR_CLAMP_EXT;
+		break;
+	case SCE_GXM_TEXTURE_ADDR_CLAMP:
+		*params = GL_CLAMP_TO_EDGE;
+		break;
+	default:
+		*params = GL_REPEAT;
+		break;
+	}
+}
+
+void glGetTexParameterfv(GLenum target, GLenum pname, GLfloat *params) {
+	GLint value = -1;
+	glGetTexParameteriv(target, pname, &value);
+	if (value != -1) {
+		*params = value;
+	}
+}
+
 void glTexParameteriv(GLenum target, GLenum pname, GLint *param) {
 	THREAD_SAFE()
 

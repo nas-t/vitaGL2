@@ -21,6 +21,10 @@
  * Implementation for setup and cleanup for sceGxm specific stuffs
  */
 
+#ifdef HAVE_PTHREAD
+#define _GNU_SOURCE
+#include <pthread.h>
+#endif
 #include "shared.h"
 
 #define MAX_SCENES_PER_FRAME 8 // Maximum amount of scenes per frame allowed by sceGxm per render target

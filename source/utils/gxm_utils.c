@@ -328,7 +328,7 @@ void vglSetUniformData(uint8_t *uniformBuffer, const SceGxmParameterType t, cons
 				break;
 			case SCE_GXM_PARAMETER_TYPE_U32:
 			case SCE_GXM_PARAMETER_TYPE_S32:
-				uniformBuffer += componentCount * offset;
+				uniformBuffer += componentCount * 4 * offset;
 				break;
 			case SCE_GXM_PARAMETER_TYPE_F16:
 				uniformBuffer += 8 * offset;

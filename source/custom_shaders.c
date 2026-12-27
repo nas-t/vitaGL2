@@ -43,6 +43,7 @@ char vgl_file_cache_path[256];
 
 #define MAX_CUSTOM_SHADERS 2048 // Maximum number of linkable custom shaders
 #define MAX_CUSTOM_PROGRAMS 1024 // Maximum number of linkable custom programs
+#define MAX_ATTRIB_REQUESTS 32 // Maximum number of different names per program usable with glBindAttribLocation
 
 #define set_default_attrib_binding() \
 	uint32_t cnt = sceGxmProgramGetParameterCount(p->vshader->prog); \
@@ -378,8 +379,11 @@ typedef enum {
 
 // Program struct holding vertex/fragment shader info
 typedef struct {
-	shader *vshader;
+	shader *vshader; // Shaders the program has been linked with
 	shader *fshader;
+	shader *attached[2]; // Attached vertex and fragment shader, used by the next glLinkProgram
+	const SceGxmProgram *linked[2]; // Programs the uniform tables have been made for
+	const char *log; // Reason why the last glLinkProgram failed
 	uint8_t status;
 	uint8_t max_frag_texunit_idx;
 	uint8_t max_vert_texunit_idx;
@@ -556,6 +560,31 @@ static inline __attribute__((always_inline)) uniform *get_uniform_from_ptr(GLint
 #define get_uniform_from_ptr(ptr, offs) (-ptr)
 #endif
 
+static inline __attribute__((always_inline)) shader *find_shader(GLuint handle) {
+	return handle > 0 && handle <= MAX_CUSTOM_SHADERS ? shaders[handle - 1] : NULL;
+}
+
+static inline __attribute__((always_inline)) program *find_program(GLuint handle) {
+	return handle > 0 && handle <= MAX_CUSTOM_PROGRAMS && progs[handle - 1].status != PROG_INVALID ? &progs[handle - 1] : NULL;
+}
+
+// Looks up an object and leaves the function with GL_INVALID_VALUE if there is none
+#ifndef SKIP_ERROR_HANDLING
+#define GRAB_SHADER(s, handle) \
+	shader *s = find_shader(handle); \
+	if (!s) { \
+		SET_GL_ERROR_WITH_VALUE(GL_INVALID_VALUE, handle) \
+	}
+#define GRAB_PROGRAM(p, handle) \
+	program *p = find_program(handle); \
+	if (!p) { \
+		SET_GL_ERROR_WITH_VALUE(GL_INVALID_VALUE, handle) \
+	}
+#else
+#define GRAB_SHADER(s, handle) shader *s = shaders[handle - 1];
+#define GRAB_PROGRAM(p, handle) program *p = &progs[handle - 1];
+#endif
+
 void release_shader(shader *s) {
 	// Deallocating shader and unregistering it from sceGxmShaderPatcher
 	if (s->prog) {
@@ -571,17 +600,117 @@ void release_shader(shader *s) {
 			vgl_free(s->unif_blk);
 			s->unif_blk = b;
 		}
-#ifdef HAVE_SHARK_LOG
-		if (s->log) {
-			vgl_free(s->log);
-		}
-#endif
 	}
+#ifdef HAVE_SHARK_LOG
+	if (s->log) {
+		vgl_free(s->log);
+	}
+#endif
 	if (s->source) {
 		vgl_free(s->source);
 	}
 	shaders[s->slot] = NULL;
 	vgl_free(s);
+}
+
+// Shaders are kept as long as a program is attached to them or has been linked with them
+static void unref_shader(shader *s) {
+	if (s && --s->ref_counter == 0 && s->dirty) {
+		release_shader(s);
+	}
+}
+
+// Frees everything glLinkProgram has made
+static void release_link_data(program *p) {
+	vgl_free(p->vert_uniforms);
+	vgl_free(p->frag_uniforms);
+	vgl_free(p->unif_vbuffer);
+	vgl_free(p->unif_fbuffer);
+	p->vert_uniforms = p->frag_uniforms = NULL;
+	p->unif_vbuffer = p->unif_fbuffer = NULL;
+	ubo *lists[2] = {p->vert_ubos, p->frag_ubos};
+	for (int i = 0; i < 2; i++) {
+		while (lists[i]) {
+			ubo *next = (ubo *)lists[i]->chain;
+			vgl_free(lists[i]);
+			lists[i] = next;
+		}
+	}
+	p->vert_ubos = p->frag_ubos = NULL;
+	p->vert_uniforms_num = p->frag_uniforms_num = 0;
+	p->max_vert_texunit_idx = p->max_frag_texunit_idx = 0;
+	p->attr_num = 0;
+	p->frag_coord_flip = NULL;
+	p->is_fbo_float = 0xFF; // Forces the fragment program to be patched again
+	p->linked[0] = p->linked[1] = NULL;
+#ifdef HAVE_FFP_SHADER_SUPPORT
+	for (int i = 0; i < FFP_BINDS_NUM; i++) {
+		p->ffp_binds[i] = NULL;
+	}
+#endif
+}
+
+// Assigns a location to an attribute of the vertex shader
+static void bind_attrib(program *p, GLuint index, const GLchar *name) {
+	const SceGxmProgramParameter *param = sceGxmProgramFindParameterByName(p->vshader->prog, name);
+	if (param == NULL || sceGxmProgramParameterGetCategory(param) != SCE_GXM_PARAMETER_CATEGORY_ATTRIBUTE) {
+		return;
+	}
+	uint32_t attr_index = sceGxmProgramParameterGetResourceIndex(param);
+
+	// Swapping any previously made bind to the requested attribute
+	for (int i = 0; i < p->attr_highest_idx; i++) {
+		if (p->attr[i].regIndex == attr_index) {
+			p->attr[i].regIndex = p->attr[index].regIndex;
+			break;
+		}
+	}
+
+	// Set new binding to the requested attribute
+	p->attr[index].regIndex = attr_index;
+	if (p->attr_highest_idx <= index) {
+		p->attr_highest_idx = index + 1;
+	}
+#if defined(HAVE_VERTEX_LAYOUT_CACHE) && !defined(STRICT_DRAW_COMPLIANCE) && !defined(DRAW_SPEEDHACK)
+	p->vertex_layout_version = ++vertex_program_layout_current_ver;
+#endif
+}
+
+// Gives every attribute a location: first in the order of the shader, then as the application asked for
+static void setup_attribs(program *p) {
+	for (int i = 0; i < VERTEX_ATTRIBS_NUM; i++) {
+		p->attr[i].regIndex = 0xDEAD;
+	}
+	p->attr_highest_idx = 0;
+	set_default_attrib_binding();
+	for (int i = 0; i < p->num_glsl_attr; i++) {
+		bind_attrib(p, p->glsl_attr_map[i].idx, p->glsl_attr_map[i].name);
+	}
+}
+
+// Finds out if the attributes have the locations 0, 1, 2... or need a map
+static void setup_attrib_map(program *p) {
+	// Checking if bound attributes are aligned
+	p->has_unaligned_attrs = GL_FALSE;
+
+	for (int i = 0; i < p->attr_num; i++) {
+		p->attr_map[i] = i;
+		if (p->attr[i].regIndex == 0xDEAD) {
+			p->has_unaligned_attrs = GL_TRUE;
+			break;
+		}
+	}
+
+	// Fixing attributes mapping cache if in presence of unaligned attributes
+	if (p->has_unaligned_attrs) {
+		int j = 0;
+		for (int i = 0; i < p->attr_highest_idx; i++) {
+			if (p->attr[i].regIndex != 0xDEAD) {
+				p->attr_map[j] = i;
+				j++;
+			}
+		}
+	}
 }
 
 float *reserve_attrib_pool(uint8_t count) {
@@ -1907,14 +2036,23 @@ static inline __attribute__((always_inline)) ubo *has_block_alias(ubo *u, const 
 	return NULL;
 }
 
-static inline __attribute__((always_inline)) block_uniform *get_block_details(block_uniform *b, uint8_t idx) {
-	while (b) {
+static block_uniform *get_block_details(shader *s, const SceGxmProgramParameter *param) {
+	uint8_t idx = sceGxmProgramParameterGetResourceIndex(param);
+	for (block_uniform *b = s->unif_blk; b; b = (block_uniform *)b->chain) {
 		if (b->idx == idx) {
 			return b;
 		}
-		b = (block_uniform *)b->chain;
 	}
-	return NULL;
+
+	// Programs from vglShaderGxpBinary come without details: there the name of the parameter is the name of the block
+	block_uniform *b = (block_uniform *)vglCalloc(1, sizeof(block_uniform));
+	b->idx = idx;
+	const char *name = sceGxmProgramParameterGetName(param);
+	strncpy(b->name, name, sizeof(b->name) - 1);
+	strncpy(b->block_name, name, sizeof(b->block_name) - 1);
+	b->chain = s->unif_blk;
+	s->unif_blk = b;
+	return b;
 }
 
 /*
@@ -1978,7 +2116,7 @@ void glGetShaderiv(GLuint handle, GLenum pname, GLint *params) {
 	THREAD_SAFE()
 
 	// Grabbing passed shader
-	shader *s = shaders[handle - 1];
+	GRAB_SHADER(s, handle)
 	switch (pname) {
 	case GL_SHADER_TYPE:
 		*params = s->type;
@@ -2019,13 +2157,15 @@ void glGetShaderInfoLog(GLuint handle, GLsizei maxLength, GLsizei *length, GLcha
 
 	GLsizei len = 0;
 #ifdef HAVE_SHARK_LOG
-	shader *s = shaders[handle - 1];
+	GRAB_SHADER(s, handle)
 	if (s->log && maxLength > 0) {
 		len = min(strlen(s->log), maxLength - 1);
 		vgl_fast_memcpy(infoLog, s->log, len);
-		infoLog[len] = 0;
 	}
 #endif
+	if (maxLength > 0) {
+		infoLog[len] = 0;
+	}
 	if (length) {
 		*length = len;
 	}
@@ -2041,7 +2181,7 @@ void glGetShaderSource(GLuint handle, GLsizei bufSize, GLsizei *length, GLchar *
 #endif
 
 	// Grabbing passed shader
-	shader *s = shaders[handle - 1];
+	GRAB_SHADER(s, handle)
 
 	GLsizei size = 0;
 	if (s->source && bufSize > 0) {
@@ -2067,7 +2207,7 @@ void glShaderSource(GLuint handle, GLsizei count, const GLchar *const *string, c
 	}
 #endif
 	// Grabbing passed shader
-	shader *s = shaders[handle - 1];
+	GRAB_SHADER(s, handle)
 	
 	uint32_t size = 1;
 	size_t lengths[512];
@@ -2082,6 +2222,9 @@ void glShaderSource(GLuint handle, GLsizei count, const GLchar *const *string, c
 		size += lengths[i];
 	}
 
+	if (s->source) {
+		vgl_free(s->source);
+	}
 	s->source = (char *)vglMalloc(size);
 	size = 0;
 	for (int i = 0; i < count; i++) {
@@ -2097,7 +2240,7 @@ void glShaderBinary(GLsizei count, const GLuint *handles, GLenum binaryFormat, c
 	THREAD_SAFE()
 
 	// Grabbing passed shader
-	shader *s = shaders[handles[0] - 1];
+	GRAB_SHADER(s, handles[0])
 
 	unserialize_shader((void *)binary, length, s, GL_FALSE);
 }
@@ -2111,7 +2254,7 @@ void glCompileShader(GLuint handle) {
 	}
 	
 	// Grabbing passed shader
-	shader *s = shaders[handle - 1];
+	GRAB_SHADER(s, handle)
 	
 	// If we use VGL_MODE_POSTPONED, we compile shaders in glLinkProgram
 	if (s->is_glsl && glsl_sema_mode == VGL_MODE_POSTPONED) {
@@ -2147,8 +2290,12 @@ void glCompileShader(GLuint handle) {
 void glDeleteShader(GLuint shad) {
 	THREAD_SAFE()
 
+	if (!shad) {
+		return;
+	}
+
 	// Grabbing passed shader
-	shader *s = shaders[shad - 1];
+	GRAB_SHADER(s, shad)
 
 	// If the shader is attached to any program, we only mark it for deletion
 	if (s->ref_counter > 0) {
@@ -2162,50 +2309,55 @@ void glAttachShader(GLuint prog, GLuint shad) {
 	THREAD_SAFE()
 
 	// Grabbing passed shader and program
-	shader *s = shaders[shad - 1];
-	program *p = &progs[prog - 1];
+	GRAB_SHADER(s, shad)
+	GRAB_PROGRAM(p, prog)
 	
-	// Attaching shader to desired program
+	// Attaching shader to desired program. One shader per type is supported: a second one takes the place of the first
+	int slot = s->type == GL_VERTEX_SHADER ? 0 : 1;
+	s->ref_counter++;
+	unref_shader(p->attached[slot]);
+	p->attached[slot] = s;
+
+	// A linked program keeps running with its old shaders until glLinkProgram is called
 	if (p->status == PROG_UNLINKED) {
-		switch (s->type) {
-		case GL_VERTEX_SHADER:
-			s->ref_counter++;
-			if (p->vshader) {
-				p->vshader->ref_counter--;
-				if (p->vshader->dirty && p->vshader->ref_counter == 0) {
-					release_shader(p->vshader);
-				}
-			}
-			p->vshader = s;
-			// If we use VGL_MODE_POSTPONED, we perform attributes binding in glLinkProgram
-			if (glsl_sema_mode != VGL_MODE_POSTPONED || !s->is_glsl) {
-				// Setting progressive default attribute bindings
-				set_default_attrib_binding();	
-			}
-			break;
-		case GL_FRAGMENT_SHADER:
-			s->ref_counter++;
-			if (p->fshader) {
-				p->fshader->ref_counter--;
-				if (p->fshader->dirty && p->fshader->ref_counter == 0) {
-					release_shader(p->fshader);
-				}
-			}
-			p->fshader = s;
-			break;
-		default:
-			break;
+		shader **used = slot ? &p->fshader : &p->vshader;
+		s->ref_counter++;
+		unref_shader(*used);
+		*used = s;
+		// If the shader has not been compiled yet, attributes are bound in glLinkProgram
+		if (!slot && s->prog) {
+			setup_attribs(p);
 		}
-	} else {
-		SET_GL_ERROR(GL_INVALID_VALUE)
 	}
+}
+
+void glDetachShader(GLuint prog, GLuint shad) {
+	THREAD_SAFE()
+
+	// Grabbing passed shader and program
+	GRAB_SHADER(s, shad)
+	GRAB_PROGRAM(p, prog)
+
+	int slot = s->type == GL_VERTEX_SHADER ? 0 : 1;
+#ifndef SKIP_ERROR_HANDLING
+	if (p->attached[slot] != s) {
+		SET_GL_ERROR(GL_INVALID_OPERATION)
+	}
+#endif
+	p->attached[slot] = NULL;
+	if (p->status == PROG_UNLINKED) {
+		shader **used = slot ? &p->fshader : &p->vshader;
+		*used = NULL;
+		unref_shader(s);
+	}
+	unref_shader(s);
 }
 
 void glGetAttachedShaders(GLuint prog, GLsizei maxCount, GLsizei *count, GLuint *shads) {
 	THREAD_SAFE()
 
 	// Grabbing passed program
-	program *p = &progs[prog - 1];
+	GRAB_PROGRAM(p, prog)
 
 #ifndef SKIP_ERROR_HANDLING
 	if (maxCount < 0) {
@@ -2216,20 +2368,14 @@ void glGetAttachedShaders(GLuint prog, GLsizei maxCount, GLsizei *count, GLuint 
 #endif
 
 	// Returning attached shaders
-	GLuint shad = 1;
-	*count = 0;
-	if (p->vshader) {
-		shads[0] = p->vshader->slot + 1;
-		*count = 1;
+	GLsizei num = 0;
+	for (int i = 0; i < 2; i++) {
+		if (p->attached[i] && num < maxCount) {
+			shads[num++] = p->attached[i]->slot + 1;
+		}
 	}
-#ifndef SKIP_ERROR_HANDLING
-	if (*count >= maxCount) {
-		return;
-	}
-#endif
-	if (p->fshader) {
-		shads[*count] = p->fshader->slot + 1;
-		*count = *count + 1;
+	if (count) {
+		*count = num;
 	}
 }
 
@@ -2259,6 +2405,9 @@ GLuint glCreateProgram(void) {
 			progs[i].frag_coord_flip = NULL;
 			progs[i].vshader = NULL;
 			progs[i].fshader = NULL;
+			progs[i].attached[0] = progs[i].attached[1] = NULL;
+			progs[i].linked[0] = progs[i].linked[1] = NULL;
+			progs[i].log = NULL;
 			progs[i].vert_uniforms = NULL;
 			progs[i].frag_uniforms = NULL;
 			progs[i].unif_vbuffer = NULL;
@@ -2290,10 +2439,7 @@ GLuint glCreateProgram(void) {
 }
 
 GLboolean glIsProgram(GLuint i) {
-	if (progs[i - 1].status != PROG_INVALID) {
-		return GL_TRUE;
-	}
-	return GL_FALSE;
+	return find_program(i) ? GL_TRUE : GL_FALSE;
 }
 
 GLboolean glIsShader(GLuint shad) {
@@ -2313,7 +2459,12 @@ void glGetProgramBinary(GLuint prog, GLsizei bufSize, GLsizei *length, GLenum *b
 #endif
 
 	// Grabbing passed program
-	program *p = &progs[prog - 1];
+	GRAB_PROGRAM(p, prog)
+#ifndef SKIP_ERROR_HANDLING
+	if (p->status != PROG_LINKED) {
+		SET_GL_ERROR(GL_INVALID_OPERATION)
+	}
+#endif
 
 	// Saving info related to bound attributes locations
 	GLuint *b = (GLuint *)binary;
@@ -2338,12 +2489,16 @@ void glProgramBinary(GLuint prog, GLenum binaryFormat, const void *binary, GLsiz
 	THREAD_SAFE()
 
 	// Grabbing passed program
-	program *p = &progs[prog - 1];
+	GRAB_PROGRAM(p, prog)
 	
-	// Restoring bound attributes info
+	// The binary takes the place of everything the program had before
+	if (p->status == PROG_LINKED) {
+		sceGxmFinish(gxm_context);
+		release_link_data(p);
+		p->status = PROG_UNLINKED;
+	}
+
 	GLuint *b = (GLuint *)binary;
-	p->attr_highest_idx = b[0];
-	vgl_fast_memcpy(p->attr, &b[1], sizeof(SceGxmVertexAttribute) * VERTEX_ATTRIBS_NUM);
 	GLsizei size = sizeof(GLuint) + sizeof(SceGxmVertexAttribute) * VERTEX_ATTRIBS_NUM;
 
 	// Restoring shaders
@@ -2356,6 +2511,10 @@ void glProgramBinary(GLuint prog, GLenum binaryFormat, const void *binary, GLsiz
 	glAttachShader(prog, vs);
 	glAttachShader(prog, fs);
 
+	// Restoring bound attributes info, attaching the vertex shader has set the default one
+	p->attr_highest_idx = b[0];
+	vgl_fast_memcpy(p->attr, &b[1], sizeof(SceGxmVertexAttribute) * VERTEX_ATTRIBS_NUM);
+
 	// Linking program and marking for deletion temporary shaders
 	glLinkProgram(prog);
 	glDeleteShader(vs);
@@ -2365,68 +2524,62 @@ void glProgramBinary(GLuint prog, GLenum binaryFormat, const void *binary, GLsiz
 void glDeleteProgram(GLuint prog) {
 	THREAD_SAFE()
 
+	if (!prog) {
+		return;
+	}
+
 	// Grabbing passed program
-	program *p = &progs[prog - 1];
+	GRAB_PROGRAM(p, prog)
 
 	// Releasing both vertex and fragment programs from sceGxmShaderPatcher
-	if (p->status) {
-		sceGxmFinish(gxm_context);
-		if (p->vert_uniforms) {
-			vgl_free(p->vert_uniforms);
-			if (p->unif_vbuffer) {
-				vgl_free(p->unif_vbuffer);
-			}
-		}
-		if (p->frag_uniforms) {
-			vgl_free(p->frag_uniforms);
-			if (p->unif_fbuffer) {
-				vgl_free(p->unif_fbuffer);
-			}
-		}
-		while (p->vert_ubos) {
-			ubo *old = p->vert_ubos;
-			p->vert_ubos = (ubo *)p->vert_ubos->chain;
-			vgl_free(old);
-		}
-		while (p->frag_ubos) {
-			ubo *old = p->frag_ubos;
-			p->frag_ubos = (ubo *)p->frag_ubos->chain;
-			vgl_free(old);
-		}
-		if (p->glsl_attr_map) {
-			vgl_free(p->glsl_attr_map);
-		}
-
-		// Checking if attached shaders are marked for deletion and should be deleted
-		if (p->vshader) {
-			p->vshader->ref_counter--;
-			if (p->vshader->dirty && p->vshader->ref_counter == 0) {
-				release_shader(p->vshader);
-			}
-		}
-		if (p->fshader) {
-			p->fshader->ref_counter--;
-			if (p->fshader->dirty && p->fshader->ref_counter == 0) {
-				release_shader(p->fshader);
-			}
-		}
+	sceGxmFinish(gxm_context);
+	release_link_data(p);
+	if (p->glsl_attr_map) {
+		vgl_free(p->glsl_attr_map);
+		p->glsl_attr_map = NULL;
 	}
+	unref_shader(p->vshader);
+	unref_shader(p->fshader);
+	unref_shader(p->attached[0]);
+	unref_shader(p->attached[1]);
 	p->status = PROG_INVALID;
 }
 
-void glGetProgramInfoLog(GLuint program, GLsizei maxLength, GLsizei *length, GLchar *infoLog) {
+void glGetProgramInfoLog(GLuint program_id, GLsizei maxLength, GLsizei *length, GLchar *infoLog) {
 	THREAD_SAFE()
 
-	if (length) {
-		*length = 0;
+	GRAB_PROGRAM(p, program_id)
+#ifndef SKIP_ERROR_HANDLING
+	if (maxLength < 0) {
+		SET_GL_ERROR(GL_INVALID_VALUE)
 	}
+#endif
+	GLsizei len = 0;
+	if (maxLength > 0) {
+		if (p->log) {
+			len = min(strlen(p->log), maxLength - 1);
+			vgl_fast_memcpy(infoLog, p->log, len);
+		}
+		infoLog[len] = 0;
+	}
+	if (length) {
+		*length = len;
+	}
+}
+
+void glValidateProgram(GLuint prog) {
+	THREAD_SAFE()
+
+	// A linked program can always be used, so the result is the one of glLinkProgram
+	GRAB_PROGRAM(p, prog)
+	(void)p;
 }
 
 void glGetProgramiv(GLuint progr, GLenum pname, GLint *params) {
 	THREAD_SAFE()
 
 	// Grabbing passed program
-	program *p = &progs[progr - 1];
+	GRAB_PROGRAM(p, progr)
 	int i, cnt;
 	matrix_uniform *m;
 	uint32_t *ptr;
@@ -2435,23 +2588,20 @@ void glGetProgramiv(GLuint progr, GLenum pname, GLint *params) {
 	switch (pname) {
 	case GL_LINK_STATUS:
 	case GL_VALIDATE_STATUS:
-		*params = p->status == PROG_LINKED;
+		*params = p->status == PROG_LINKED && !p->log;
 		break;
 	case GL_INFO_LOG_LENGTH:
-		*params = 0;
+		*params = p->log ? strlen(p->log) + 1 : 0;
 		break;
 	case GL_PROGRAM_BINARY_LENGTH:
+		if (p->status != PROG_LINKED) {
+			*params = 0;
+			break;
+		}
 		*params = serialized_shader_size(p->vshader, GL_FALSE, &dummy) + serialized_shader_size(p->fshader, GL_FALSE, &dummy) + sizeof(GLuint) * 3 + sizeof(SceGxmVertexAttribute) * VERTEX_ATTRIBS_NUM;
 		break;
 	case GL_ATTACHED_SHADERS:
-		i = 0;
-		if (p->fshader) {
-			i++;
-		}
-		if (p->vshader) {
-			i++;
-		}
-		*params = i;
+		*params = (p->attached[0] ? 1 : 0) + (p->attached[1] ? 1 : 0);
 		break;
 	case GL_ACTIVE_ATTRIBUTES:
 		*params = p->attr_num;
@@ -2474,6 +2624,10 @@ void glGetProgramiv(GLuint progr, GLenum pname, GLint *params) {
 		break;
 	case GL_ACTIVE_ATTRIBUTE_MAX_LENGTH:
 		i = 0;
+		if (p->status != PROG_LINKED) {
+			*params = 0;
+			break;
+		}
 		cnt = sceGxmProgramGetParameterCount(p->vshader->prog);
 		uint32_t *ptr = vglProgramGetParameterBase(p->vshader->prog);
 		while (cnt--) {
@@ -2500,23 +2654,42 @@ void glLinkProgram(GLuint progr) {
 	THREAD_SAFE()
 
 	// Grabbing passed program
-	program *p = &progs[progr - 1];
+	GRAB_PROGRAM(p, progr)
 #if defined(HAVE_VERTEX_LAYOUT_CACHE) && !defined(STRICT_DRAW_COMPLIANCE) && !defined(DRAW_SPEEDHACK)
 	p->vertex_layout_version = ++vertex_program_layout_current_ver;
 #endif
+	p->log = NULL;
+	shader *next[2] = {p->attached[0], p->attached[1]};
 #ifndef SKIP_ERROR_HANDLING
-	if (glsl_sema_mode == VGL_MODE_POSTPONED) {
-		if (!(p->fshader->prog || (p->fshader->is_glsl && p->fshader->source)) || !(p->vshader->prog || (p->vshader->is_glsl && p->vshader->source))) {
-			vgl_log("%s:%d: %s: %s shader is missing.\n", __FILE__, __LINE__, __func__, (p->fshader->prog || (p->fshader->is_glsl && p->fshader->source)) ? "vertex" : "fragment");
-			return;
+	for (int i = 0; i < 2; i++) {
+		// With VGL_MODE_POSTPONED, GLSL shaders are compiled below
+		if (!next[i]) {
+			p->log = i ? "No fragment shader is attached." : "No vertex shader is attached.";
+		} else if (!next[i]->prog && !(glsl_sema_mode == VGL_MODE_POSTPONED && next[i]->is_glsl && next[i]->source)) {
+			p->log = i ? "The fragment shader has not been compiled." : "The vertex shader has not been compiled.";
 		}
-	} else {
-		if (!p->fshader->prog || !p->vshader->prog) {
-			vgl_log("%s:%d: %s: %s shader is missing.\n", __FILE__, __LINE__, __func__, p->fshader->prog ? "vertex" : "fragment");
+		if (p->log) {
+			vgl_log("%s:%d: %s: %s\n", __FILE__, __LINE__, __func__, p->log);
 			return;
 		}
 	}
 #endif
+
+	// From here on, the program uses the attached shaders
+	if (p->vshader != next[0] || p->fshader != next[1]) {
+		sceGxmFinish(gxm_context);
+		next[0]->ref_counter++;
+		next[1]->ref_counter++;
+		release_link_data(p);
+		p->status = PROG_UNLINKED;
+		unref_shader(p->vshader);
+		unref_shader(p->fshader);
+		p->vshader = next[0];
+		p->fshader = next[1];
+		if (p->vshader->prog) {
+			setup_attribs(p);
+		}
+	}
 
 	// With VGL_MODE_POSTPONED we perform shaders translation+compilation and attributes binding prior actual program linking
 	if (glsl_sema_mode == VGL_MODE_POSTPONED && (p->vshader->is_glsl || p->fshader->is_glsl)) {
@@ -2574,32 +2747,48 @@ void glLinkProgram(GLuint progr) {
 			}
 #ifndef SKIP_ERROR_HANDLING
 			if (!p->vshader->prog || !p->fshader->prog) {
-				vgl_log("%s:%d: %s: %s shader failed to compile.\n", __FILE__, __LINE__, __func__, p->fshader->prog ? "vertex" : "fragment");
+				p->log = p->fshader->prog ? "The vertex shader failed to compile." : "The fragment shader failed to compile.";
+				vgl_log("%s:%d: %s: %s\n", __FILE__, __LINE__, __func__, p->log);
 				glsl_sema_mode = VGL_MODE_POSTPONED;
 				return;
 			}
 #endif
 		}
 
-		// Setting progressive default attribute bindings
-		set_default_attrib_binding();
-
-		if (p->glsl_attr_map) {
-			for (int i = 0; i < p->num_glsl_attr; i++) {
-				glBindAttribLocation(progr, p->glsl_attr_map[i].idx, p->glsl_attr_map[i].name);
-			}
-			vgl_free(p->glsl_attr_map);
-			p->glsl_attr_map = NULL;
-		}
+		// The attributes are known only now
+		setup_attribs(p);
 		glsl_sema_mode = VGL_MODE_POSTPONED;
 	}
 
-	if (p->status == PROG_LINKED) {
-		vgl_log("%s:%d: %s: A program has been re-linked. vitaGL doesn't support re-linking, glitches may happen.\n", __FILE__, __LINE__, __func__);
+	// Linking the same shaders again keeps all locations and only resets the uniforms
+	if (p->status == PROG_LINKED && p->linked[0] == p->vshader->prog && p->linked[1] == p->fshader->prog) {
+		if (p->unif_vbuffer) {
+			vgl_memset(p->unif_vbuffer, 0, p->vshader->unif_buf_size);
+		}
+		if (p->unif_fbuffer) {
+			vgl_memset(p->unif_fbuffer, 0, p->fshader->unif_buf_size);
+		}
+		for (int i = 0; i < p->vert_uniforms_num; i++) {
+			p->vert_uniforms[i].sampler_index = 0;
+		}
+		for (int i = 0; i < p->frag_uniforms_num; i++) {
+			p->frag_uniforms[i].sampler_index = 0;
+		}
+		dirty_shader_vert_unifs = dirty_shader_frag_unifs = GL_TRUE;
+		dirty_vert_unifs = 0xFFFF;
+		setup_attrib_map(p);
 		return;
 	}
+	release_link_data(p);
 	p->status = PROG_LINKED;
-	
+	if (cur_program == progr) {
+		dirty_shader_vert_unifs = dirty_shader_frag_unifs = GL_TRUE;
+		dirty_vert_unifs = 0xFFFF;
+		dirty_frag_unifs = 0xFFFFFFFF;
+	}
+	p->linked[0] = p->vshader->prog;
+	p->linked[1] = p->fshader->prog;
+
 	// Set up uniform buffers
 	if (p->vshader->unif_buf_size) {
 		p->unif_vbuffer = vglCalloc(1, p->vshader->unif_buf_size);
@@ -2626,7 +2815,7 @@ void glLinkProgram(GLuint progr) {
 			ubo *u = (ubo *)vglMalloc(sizeof(ubo));
 			u->chain = p->frag_ubos;
 			u->idx = sceGxmProgramParameterGetResourceIndex(param);
-			u->ptr = (const SceGxmProgramParameter *)get_block_details(p->fshader->unif_blk, u->idx);
+			u->ptr = (const SceGxmProgramParameter *)get_block_details(p->fshader, param);
 			u->bind = 0;
 			u->alias = NULL;
 			p->frag_ubos = u;
@@ -2733,7 +2922,7 @@ void glLinkProgram(GLuint progr) {
 			ubo *u = (ubo *)vglMalloc(sizeof(ubo));
 			u->chain = p->vert_ubos;
 			u->idx = sceGxmProgramParameterGetResourceIndex(param);
-			u->ptr = (const SceGxmProgramParameter *)get_block_details(p->vshader->unif_blk, u->idx);
+			u->ptr = (const SceGxmProgramParameter *)get_block_details(p->vshader, param);
 			u->bind = 0;
 			u->alias = has_block_alias(p->frag_ubos, ((block_uniform *)u->ptr)->name);
 			p->vert_ubos = u;
@@ -2797,27 +2986,7 @@ void glLinkProgram(GLuint progr) {
 	} else
 #endif
 	{
-		// Checking if bound attributes are aligned
-		p->has_unaligned_attrs = GL_FALSE;
-
-		for (i = 0; i < p->attr_num; i++) {
-			p->attr_map[i] = i;
-			if (p->attr[i].regIndex == 0xDEAD) {
-				p->has_unaligned_attrs = GL_TRUE;
-				break;
-			}
-		}
-
-		// Fixing attributes mapping cache if in presence of unaligned attributes
-		if (p->has_unaligned_attrs) {
-			int j = 0;
-			for (i = 0; i < p->attr_highest_idx; i++) {
-				if (p->attr[i].regIndex != 0xDEAD) {
-					p->attr_map[j] = i;
-					j++;
-				}
-			}
-		}
+		setup_attrib_map(p);
 	}
 }
 
@@ -2827,6 +2996,15 @@ void glUseProgram(GLuint prog) {
 	if (cur_program == prog) {
 		return;
 	}
+
+#ifndef SKIP_ERROR_HANDLING
+	if (prog) {
+		GRAB_PROGRAM(p, prog)
+		if (p->status != PROG_LINKED) {
+			SET_GL_ERROR(GL_INVALID_OPERATION)
+		}
+	}
+#endif
 
 	// Setting current custom program to passed program
 	cur_program = prog;
@@ -2872,7 +3050,7 @@ void glUniformBlockBinding(GLuint prog, GLuint uniformBlockIndex, GLuint uniform
 
 GLint glGetUniformLocation(GLuint prog, const GLchar *name) {
 #ifndef SKIP_ERROR_HANDLING
-	if (!prog || progs[prog - 1].status != PROG_LINKED) {
+	if (!find_program(prog) || progs[prog - 1].status != PROG_LINKED) {
 		SET_GL_ERROR_WITH_RET(GL_INVALID_OPERATION, -1)
 	}
 #endif
@@ -2948,6 +3126,23 @@ GLint glGetUniformLocation(GLuint prog, const GLchar *name) {
 	return -1;
 }
 
+/*
+ * vita-shaderc places plain uniforms as std140 does: the elements of float and vec2 arrays and the columns of
+ * mat2 are 16 bytes apart. Such a parameter has four components, although the call gives only one or two.
+ */
+#define UNIFORM_HAS_GAPS(u, size) ((size) < 3 && sceGxmProgramParameterGetComponentCount((u)->ptr) == 4)
+static void set_uniform_data(const uniform *u, uint8_t *dst, int offs, uint32_t count, uint32_t size, const void *data, SceGxmParameterType type) {
+	const SceGxmParameterType dst_type = sceGxmProgramParameterGetType(u->ptr);
+	if (UNIFORM_HAS_GAPS(u, size)) {
+		dst += 16 * offs;
+		for (uint32_t i = 0; i < count; i++) {
+			vglSetUniformData(dst + 16 * i, dst_type, 0, 1, size, (const uint32_t *)data + size * i, type);
+		}
+	} else {
+		vglSetUniformData(dst, dst_type, offs, count, size, data, type);
+	}
+}
+
 #define vgl_fill_uniform_data(p, type, size, count) { \
 	if (count == 1 && size >= 1 && size <= 4 && offs == 0 && (type == SCE_GXM_PARAMETER_TYPE_F32 || type == SCE_GXM_PARAMETER_TYPE_S32)) { \
 		const SceGxmParameterType dst_type = sceGxmProgramParameterGetType(u->ptr); \
@@ -2972,14 +3167,94 @@ GLint glGetUniformLocation(GLuint prog, const GLchar *name) {
 		} \
 	} else { \
 		if (u->vptr) { \
-			vglSetUniformData(u->vptr, sceGxmProgramParameterGetType(u->ptr), offs, count, size, p, type); \
+			set_uniform_data(u, u->vptr, offs, count, size, p, type); \
 			dirty_shader_vert_unifs = GL_TRUE; \
 		} \
 		if (u->fptr) { \
-			vglSetUniformData(u->fptr, sceGxmProgramParameterGetType(u->ptr), offs, count, size, p, type); \
+			set_uniform_data(u, u->fptr, offs, count, size, p, type); \
 			dirty_shader_frag_unifs = GL_TRUE; \
 		} \
 	} \
+}
+
+// Returns the number of values, 0 on errors
+static int read_uniform(GLuint prog, GLint location, double *values) {
+	program *p = find_program(prog);
+	if (!p) {
+		SET_GL_ERROR_WITH_RET(GL_INVALID_VALUE, 0)
+	} else if (p->status != PROG_LINKED || location == -1 || location == 0) {
+		SET_GL_ERROR_WITH_RET(GL_INVALID_OPERATION, 0)
+	}
+	int offs = 0;
+	uniform *u = (uniform *)get_uniform_from_ptr(location, &offs);
+	if (u->type != UNIFORM_DATA) {
+		values[0] = u->sampler_index;
+		return 1;
+	}
+
+	// Matrices are arrays of columns
+	const uint8_t *src = (const uint8_t *)(u->vptr ? u->vptr : u->fptr);
+	const SceGxmParameterType type = sceGxmProgramParameterGetType(u->ptr);
+	int size = sceGxmProgramParameterGetComponentCount(u->ptr), columns = 1;
+	const shader *owner = u->vptr ? p->vshader : p->fshader;
+	for (matrix_uniform *m = owner->mat; m; m = (matrix_uniform *)m->chain) {
+		if (m->ptr == u->ptr) {
+			columns = min(sceGxmProgramParameterGetArraySize(u->ptr), size);
+		}
+	}
+	int width = type == SCE_GXM_PARAMETER_TYPE_F32 || type == SCE_GXM_PARAMETER_TYPE_S32 || type == SCE_GXM_PARAMETER_TYPE_U32 ? 4 : (type == SCE_GXM_PARAMETER_TYPE_U8 || type == SCE_GXM_PARAMETER_TYPE_S8 ? 1 : 2);
+	int stride = size < 3 ? (type == SCE_GXM_PARAMETER_TYPE_F16 ? 8 : 2 * width) : 4 * width;
+	src += offs * stride;
+	for (int i = 0; i < columns * size; i++) {
+		const uint8_t *v = src + i / size * stride + i % size * width;
+		switch (type) {
+		case SCE_GXM_PARAMETER_TYPE_F32:
+			values[i] = *(const float *)v;
+			break;
+		case SCE_GXM_PARAMETER_TYPE_F16:
+			values[i] = *(const __fp16 *)v;
+			break;
+		case SCE_GXM_PARAMETER_TYPE_S32:
+			values[i] = *(const int32_t *)v;
+			break;
+		case SCE_GXM_PARAMETER_TYPE_U32:
+			values[i] = *(const uint32_t *)v;
+			break;
+		case SCE_GXM_PARAMETER_TYPE_S16:
+			values[i] = *(const int16_t *)v;
+			break;
+		case SCE_GXM_PARAMETER_TYPE_U16:
+			values[i] = *(const uint16_t *)v;
+			break;
+		case SCE_GXM_PARAMETER_TYPE_S8:
+			values[i] = *(const int8_t *)v;
+			break;
+		default:
+			values[i] = *v;
+			break;
+		}
+	}
+	return columns * size;
+}
+
+void glGetUniformfv(GLuint prog, GLint location, GLfloat *params) {
+	THREAD_SAFE()
+
+	double values[16];
+	int num = read_uniform(prog, location, values);
+	for (int i = 0; i < num; i++) {
+		params[i] = values[i];
+	}
+}
+
+void glGetUniformiv(GLuint prog, GLint location, GLint *params) {
+	THREAD_SAFE()
+
+	double values[16];
+	int num = read_uniform(prog, location, values);
+	for (int i = 0; i < num; i++) {
+		params[i] = values[i] < 0 ? values[i] - 0.5 : values[i] + 0.5;
+	}
 }
 
 inline void glUniform1i(GLint location, GLint v0) {
@@ -3786,44 +4061,48 @@ void glBindAttribLocation(GLuint prog, GLuint index, const GLchar *name) {
 	THREAD_SAFE()
 
 	// Grabbing passed program
-	program *p = &progs[prog - 1];
+	GRAB_PROGRAM(p, prog)
 	
-	// If we use VGL_MODE_POSTPONED, we perform attributes binding in glLinkProgram
-	if (glsl_sema_mode == VGL_MODE_POSTPONED && p->vshader->is_glsl) {
+#ifndef SKIP_ERROR_HANDLING
+	if (index >= VERTEX_ATTRIBS_NUM) {
+		SET_GL_ERROR_WITH_VALUE(GL_INVALID_VALUE, index)
+	} else if (!strncmp(name, "gl_", 3)) {
+		SET_GL_ERROR(GL_INVALID_OPERATION)
+	}
+#endif
+
+	// Remembering the request: it also counts for shaders that are attached or compiled later
+	if (strlen(name) < sizeof(p->glsl_attr_map[0].name)) {
 		if (!p->glsl_attr_map) {
-			p->glsl_attr_map = vglMalloc(sizeof(attr_mapping) * VERTEX_ATTRIBS_NUM);
+			p->glsl_attr_map = vglMalloc(sizeof(attr_mapping) * MAX_ATTRIB_REQUESTS);
 		}
-		p->glsl_attr_map[p->num_glsl_attr].idx = index;
-		strcpy(p->glsl_attr_map[p->num_glsl_attr++].name, name);
-		return;
+		int i = 0;
+		while (i < p->num_glsl_attr && strcmp(p->glsl_attr_map[i].name, name)) {
+			i++;
+		}
+		if (i < MAX_ATTRIB_REQUESTS) {
+			p->glsl_attr_map[i].idx = index;
+			strcpy(p->glsl_attr_map[i].name, name);
+			if (i == p->num_glsl_attr) {
+				p->num_glsl_attr++;
+			}
+		} else {
+			vgl_log("%s:%d: %s: Too many attributes, %s is ignored by later links.\n", __FILE__, __LINE__, __func__, name);
+		}
 	}
 
-	// Looking for desired parameter in requested program
-	const SceGxmProgramParameter *param = sceGxmProgramFindParameterByName(p->vshader->prog, name);
-	if (param == NULL || sceGxmProgramParameterGetCategory(param) != SCE_GXM_PARAMETER_CATEGORY_ATTRIBUTE) {
-		return;
+	// If the vertex shader is known, the location is valid at once
+	if (p->vshader && p->vshader->prog) {
+		bind_attrib(p, index, name);
 	}
-	uint32_t attr_index = sceGxmProgramParameterGetResourceIndex(param);
-	
-	// Swapping any previously made bind to the requested attribute
-	for (int i = 0; i < p->attr_highest_idx; i++) {
-		if (p->attr[i].regIndex == attr_index) {
-			p->attr[i].regIndex = p->attr[index].regIndex;
-			break;
-		}
-	}
-	
-	// Set new binding to the requested attribute
-	p->attr[index].regIndex = attr_index;
-	if (p->attr_highest_idx <= index) {
-		p->attr_highest_idx = index + 1;
-	}
-#if defined(HAVE_VERTEX_LAYOUT_CACHE) && !defined(STRICT_DRAW_COMPLIANCE) && !defined(DRAW_SPEEDHACK)
-	p->vertex_layout_version = ++vertex_program_layout_current_ver;
-#endif
 }
 
 GLint glGetAttribLocation(GLuint prog, const GLchar *name) {
+#ifndef SKIP_ERROR_HANDLING
+	if (!find_program(prog) || !progs[prog - 1].vshader || !progs[prog - 1].vshader->prog) {
+		SET_GL_ERROR_WITH_RET(GL_INVALID_OPERATION, -1)
+	}
+#endif
 	program *p = &progs[prog - 1];
 	const SceGxmProgramParameter *param = sceGxmProgramFindParameterByName(p->vshader->prog, name);
 	if (param == NULL || sceGxmProgramParameterGetCategory(param) != SCE_GXM_PARAMETER_CATEGORY_ATTRIBUTE) {
@@ -3851,7 +4130,12 @@ void glGetActiveAttrib(GLuint prog, GLuint index, GLsizei bufSize, GLsizei *leng
 #endif
 
 	// Grabbing passed program
-	program *p = &progs[prog - 1];
+	GRAB_PROGRAM(p, prog)
+#ifndef SKIP_ERROR_HANDLING
+	if (p->status != PROG_LINKED) {
+		SET_GL_ERROR(GL_INVALID_VALUE)
+	}
+#endif
 
 	int i, cnt = sceGxmProgramGetParameterCount(p->vshader->prog);
 	uint32_t *ptr = vglProgramGetParameterBase(p->vshader->prog);
@@ -3886,7 +4170,7 @@ void glGetActiveUniform(GLuint prog, GLuint index, GLsizei bufSize, GLsizei *len
 	THREAD_SAFE()
 
 	// Grabbing passed program
-	program *p = &progs[prog - 1];
+	GRAB_PROGRAM(p, prog)
 
 #ifndef SKIP_ERROR_HANDLING
 	if (bufSize < 0 || (index >= p->vert_uniforms_num + p->frag_uniforms_num)) {
@@ -3970,7 +4254,7 @@ void vglBindAttribLocation(GLuint prog, GLuint index, const GLchar *name, const 
 
 #ifdef ENABLE_LEGACY_PIPELINE
 	// Grabbing passed program
-	program *p = &progs[prog - 1];
+	GRAB_PROGRAM(p, prog)
 	SceGxmVertexAttribute *attributes = &p->attr[index];
 	SceGxmVertexStream *streams = &p->stream[index];
 
@@ -4126,7 +4410,7 @@ void vglGetShaderBinary(GLuint handle, GLsizei bufSize, GLsizei *length, void *b
 #endif
 
 	// Grabbing passed shader
-	shader *s = shaders[handle - 1];
+	GRAB_SHADER(s, handle)
 
 #ifndef SKIP_ERROR_HANDLING
 	if (s->prog == NULL) {
@@ -4195,7 +4479,7 @@ void vglShaderGxpBinary(GLsizei count, const GLuint *handles, const void *binary
 	THREAD_SAFE()
 
 	// Grabbing passed shader
-	shader *s = shaders[handles[0] - 1];
+	GRAB_SHADER(s, handles[0])
 	
 	s->size = length;
 	s->prog = (SceGxmProgram *)vglMalloc(s->size);

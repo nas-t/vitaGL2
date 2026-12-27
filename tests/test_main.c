@@ -227,8 +227,184 @@ static void bad_names(void) {
 	EQUAL(glIsShader(0), GL_FALSE);
 }
 
+static void program_binary(void) {
+	start();
+	static char data[4096];
+	GLuint p = link(LOAD_VERTEX(basic_vert), LOAD_FRAGMENT(basic_frag));
+	glBindAttribLocation(p, 7, "aPos");
+	glLinkProgram(p);
+	GLint size = 0;
+	GLsizei written = 0;
+	GLenum format;
+	glGetProgramiv(p, GL_PROGRAM_BINARY_LENGTH, &size);
+	CHECK(size > 0 && size <= sizeof(data));
+	glGetProgramBinary(p, sizeof(data), &written, &format, data);
+	EQUAL(written, size);
+	int blocks = test_live_blocks;
+	GLuint q = glCreateProgram();
+	glProgramBinary(q, format, data, written);
+	glProgramBinary(q, format, data, written);
+	ERROR(GL_NO_ERROR);
+	EQUAL(glGetAttribLocation(q, "aPos"), 7);
+	CHECK(glGetUniformLocation(q, "uMvp") != -1);
+	glDeleteProgram(q);
+	EQUAL(test_live_blocks, blocks);
+}
+
+static void detach(void) {
+	start();
+	GLuint v = LOAD_VERTEX(basic_vert), f = LOAD_FRAGMENT(basic_frag), p = link(v, f);
+	int blocks = test_live_blocks;
+	GLuint list[4];
+	GLsizei n;
+	GLint x;
+	glDetachShader(p, v);
+	glDetachShader(p, f);
+	glDeleteShader(v);
+	glDeleteShader(f);
+	ERROR(GL_NO_ERROR);
+	/* the program keeps running */
+	EQUAL(test_live_blocks, blocks);
+	CHECK(glGetUniformLocation(p, "uMvp") != -1);
+	glUseProgram(p);
+	ERROR(GL_NO_ERROR);
+	glGetAttachedShaders(p, 4, &n, list);
+	EQUAL(n, 0);
+	glGetProgramiv(p, GL_ATTACHED_SHADERS, &x);
+	EQUAL(x, 0);
+	glDetachShader(p, v);
+	ERROR(GL_INVALID_OPERATION);
+	glDeleteProgram(p);
+	EQUAL(glIsShader(v), GL_FALSE);
+	EQUAL(glIsShader(f), GL_FALSE);
+}
+
+static void link_with_other_shader(void) {
+	start();
+	GLuint v = LOAD_VERTEX(basic_vert), f = LOAD_FRAGMENT(basic_frag), g = LOAD_FRAGMENT(arrays_frag), p = link(v, f);
+	int blocks = test_live_blocks;
+	glDetachShader(p, f);
+	glAttachShader(p, g);
+	CHECK(glGetUniformLocation(p, "uColour") != -1);
+	glLinkProgram(p);
+	EQUAL(glGetUniformLocation(p, "uColour"), -1);
+	CHECK(glGetUniformLocation(p, "uTint") != -1);
+	glDetachShader(p, g);
+	glAttachShader(p, f);
+	glLinkProgram(p);
+	CHECK(glGetUniformLocation(p, "uColour") != -1);
+	EQUAL(test_live_blocks, blocks);
+	/* a failed link leaves the program as it was */
+	glDetachShader(p, f);
+	glLinkProgram(p);
+	GLint ok = 1;
+	glGetProgramiv(p, GL_LINK_STATUS, &ok);
+	EQUAL(ok, GL_FALSE);
+	CHECK(glGetUniformLocation(p, "uColour") != -1);
+	ERROR(GL_NO_ERROR);
+}
+
+static void read_uniforms(void) {
+	start();
+	GLuint p = link(LOAD_VERTEX(basic_vert), LOAD_FRAGMENT(basic_frag));
+	glUseProgram(p);
+	GLfloat c[4];
+	GLint n[4];
+	glUniform4f(glGetUniformLocation(p, "uColour"), 1.25f, -2.75f, 3, 4);
+	glGetUniformfv(p, glGetUniformLocation(p, "uColour"), c);
+	CHECK(c[0] == 1.25f && c[1] == -2.75f && c[2] == 3 && c[3] == 4);
+	glGetUniformiv(p, glGetUniformLocation(p, "uColour"), n);
+	EQUAL(n[0], 1);
+	EQUAL(n[1], -3);
+	glUniform1i(glGetUniformLocation(p, "uTex"), 3);
+	glGetUniformiv(p, glGetUniformLocation(p, "uTex"), n);
+	EQUAL(n[0], 3);
+	ERROR(GL_NO_ERROR);
+	glGetUniformfv(p, -1, c);
+	ERROR(GL_INVALID_OPERATION);
+}
+
+static void buffer_names(void) {
+	start();
+	GLuint b[3];
+	GLint bound;
+	EQUAL(glIsBuffer(0), GL_FALSE);
+	EQUAL(glIsBuffer(12345), GL_FALSE);
+	int blocks = test_live_blocks;
+	glGenBuffers(3, b);
+	for (int i = 0; i < 3; i++) EQUAL(glIsBuffer(b[i]), GL_TRUE);
+	glBindBuffer(GL_ARRAY_BUFFER, b[1]);
+	glDeleteBuffers(1, &b[1]);
+	EQUAL(glIsBuffer(b[1]), GL_FALSE);
+	glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &bound);
+	EQUAL(bound, 0);
+	EQUAL(glIsBuffer(b[0]), GL_TRUE);
+	EQUAL(glIsBuffer(b[2]), GL_TRUE);
+	glDeleteBuffers(1, &b[0]);
+	glDeleteBuffers(1, &b[2]);
+	EQUAL(test_live_blocks, blocks);
+}
+
+static void texture_parameters(void) {
+	start();
+	GLuint t;
+	glGenTextures(1, &t);
+	glBindTexture(GL_TEXTURE_2D, t);
+	static const GLint filters[] = {GL_NEAREST, GL_LINEAR, GL_NEAREST_MIPMAP_NEAREST, GL_LINEAR_MIPMAP_NEAREST, GL_NEAREST_MIPMAP_LINEAR, GL_LINEAR_MIPMAP_LINEAR};
+	static const GLint wraps[] = {GL_REPEAT, GL_CLAMP_TO_EDGE, GL_MIRRORED_REPEAT};
+	GLint x;
+	GLfloat y;
+	for (int i = 0; i < 6; i++) {
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filters[i]);
+		glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, &x);
+		EQUAL(x, filters[i]);
+	}
+	for (int i = 0; i < 3; i++) {
+		y = wraps[i];
+		glTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, &y);
+		glGetTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, &y);
+		EQUAL(y, wraps[i]);
+	}
+	ERROR(GL_NO_ERROR);
+	glGetTexParameteriv(GL_TEXTURE_2D, 0x1234, &x);
+	ERROR(GL_INVALID_ENUM);
+}
+
+static void renderbuffer_parameters(void) {
+	start();
+	GLuint r;
+	GLint x;
+	glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT16, 4, 4);
+	ERROR(GL_INVALID_OPERATION);
+	glGenRenderbuffers(1, &r);
+	glBindRenderbuffer(GL_RENDERBUFFER, r);
+	glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, 320, 200);
+	glGetRenderbufferParameteriv(GL_RENDERBUFFER, GL_RENDERBUFFER_WIDTH, &x);
+	EQUAL(x, 320);
+	glGetRenderbufferParameteriv(GL_RENDERBUFFER, GL_RENDERBUFFER_INTERNAL_FORMAT, &x);
+	EQUAL(x, GL_DEPTH24_STENCIL8);
+	glGetRenderbufferParameteriv(GL_RENDERBUFFER, GL_RENDERBUFFER_STENCIL_SIZE, &x);
+	EQUAL(x, 8);
+	glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT16, 320, 200);
+	glGetRenderbufferParameteriv(GL_RENDERBUFFER, GL_RENDERBUFFER_STENCIL_SIZE, &x);
+	EQUAL(x, 0);
+	ERROR(GL_NO_ERROR);
+}
+
+static void precision(void) {
+	start();
+	GLint range[2], bits;
+	glGetShaderPrecisionFormat(GL_FRAGMENT_SHADER, GL_HIGH_FLOAT, range, &bits);
+	EQUAL(range[0], 127);
+	EQUAL(bits, 23);
+	ERROR(GL_NO_ERROR);
+	glGetShaderPrecisionFormat(GL_FRAGMENT_SHADER, GL_FLOAT, range, &bits);
+	ERROR(GL_INVALID_ENUM);
+}
+
 #define T(x) {#x, x}
 const test_case test_cases[] = {
 	T(init), T(link_basic), T(uniforms_reach_gxm), T(uniform_arrays), T(uniform_block), T(first_error_stays),
 	T(link_without_shaders), T(info_log_is_terminated), T(link_again), T(source_can_be_replaced),
-	T(delete_program_frees_all), T(bad_names), {0}};
+	T(delete_program_frees_all), T(bad_names), T(program_binary), T(detach), T(link_with_other_shader),
+	T(read_uniforms), T(buffer_names), T(texture_parameters), T(renderbuffer_parameters), T(precision), {0}};

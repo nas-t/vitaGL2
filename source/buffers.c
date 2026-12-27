@@ -326,6 +326,17 @@ void glDeleteVertexArrays(GLsizei n, const GLuint *gl_arrays) {
 	}
 }
 
+static vbo *vbo_list = NULL; // All existing buffer objects
+
+GLboolean glIsBuffer(GLuint buffer) {
+	for (vbo *b = vbo_list; b; b = (vbo *)b->next) {
+		if ((GLuint)b == buffer) {
+			return GL_TRUE;
+		}
+	}
+	return GL_FALSE;
+}
+
 inline __attribute__((always_inline)) void glGenBuffers(GLsizei n, GLuint *res) {
 	THREAD_SAFE()
 
@@ -345,6 +356,12 @@ inline __attribute__((always_inline)) void glGenBuffers(GLsizei n, GLuint *res) 
 		gpu_buf->size = 0;
 		gpu_buf->last_frame = OBJ_NOT_USED;
 		gpu_buf->mapped = GL_FALSE;
+		gpu_buf->prev = NULL;
+		gpu_buf->next = vbo_list;
+		if (vbo_list) {
+			vbo_list->prev = gpu_buf;
+		}
+		vbo_list = gpu_buf;
 		res[i] = (GLuint)gpu_buf;
 	}
 }
@@ -392,17 +409,25 @@ void glDeleteBuffers(GLsizei n, const GLuint *gl_buffers) {
 				} else {
 					vgl_free(gpu_buf->ptr);
 				}
-				if ((vbo *)vertex_array_unit == gpu_buf) {
-					vertex_array_unit = 0;
-				}
-				if ((vbo *)uniform_array_unit == gpu_buf) {
-					uniform_array_unit = 0;
-				}
-				if ((vbo *)cur_vao->index_array_unit == gpu_buf) {
-					cur_vao->index_array_unit = 0;
-				}
 				// Setting back to NULL just to prevent double free crashes
 				gpu_buf->ptr = NULL;
+			}
+			if ((vbo *)vertex_array_unit == gpu_buf) {
+				vertex_array_unit = 0;
+			}
+			if ((vbo *)uniform_array_unit == gpu_buf) {
+				uniform_array_unit = 0;
+			}
+			if ((vbo *)cur_vao->index_array_unit == gpu_buf) {
+				cur_vao->index_array_unit = 0;
+			}
+			if (gpu_buf->prev) {
+				((vbo *)gpu_buf->prev)->next = gpu_buf->next;
+			} else {
+				vbo_list = (vbo *)gpu_buf->next;
+			}
+			if (gpu_buf->next) {
+				((vbo *)gpu_buf->next)->prev = gpu_buf->prev;
 			}
 			vgl_free(gpu_buf);
 		}
