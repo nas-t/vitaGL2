@@ -1,0 +1,217 @@
+/*
+ * The parts of the PS Vita that the library needs in the tests: memory, sceGxm
+ * without a GPU, and console output. Everything that is not here becomes a stub
+ * that returns 0 (see run.py).
+ */
+#include <malloc.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <psp2/appmgr.h>
+#include <psp2/gxm.h>
+#include <psp2/kernel/sysmem.h>
+
+#include "test.h"
+
+static int call(int number, const void *text) {
+	register int r0 asm("r0") = (int)text;
+	register int r7 asm("r7") = number;
+	asm volatile("svc #0" : "+r"(r0) : "r"(r7) : "memory");
+	return r0;
+}
+void test_print(const char *text) { call(1, text); }
+void test_exit(int code) { for (;;) call(2, (void *)code); }
+
+int sceClibPrintf(const char *format, ...) {
+	static char line[2048];
+	va_list args;
+	va_start(args, format);
+	int r = vsnprintf(line, sizeof(line), format, args);
+	va_end(args);
+	test_print(line);
+	return r;
+}
+
+/* Memory: every block has a head and a tail, so that overruns and double frees are found. */
+#define LIVE 0x4C495645
+#define DEAD 0x44454144
+#define TAIL 0x5441494C
+typedef struct { uint32_t state, size; void *start; uint32_t pad; } head;
+static uint8_t arena[160 * 1024 * 1024] __attribute__((aligned(4096)));
+static uint8_t *arena_end = arena;
+int test_live_blocks = 0;
+
+static void *take(size_t size, size_t align) {
+	uint8_t *p = (uint8_t *)(((uintptr_t)arena_end + align - 1) & ~(align - 1));
+	if (p + size > arena + sizeof(arena)) {
+		test_fail("mock.c", 0, "the memory of the test is used up");
+	}
+	arena_end = p + size;
+	return p;
+}
+void *memalign(size_t align, size_t size) {
+	if (align < 16) align = 16;
+	uint8_t *p = take(sizeof(head) + align + size + 4, align);
+	p = (uint8_t *)(((uintptr_t)p + sizeof(head) + align - 1) & ~(align - 1));
+	head *h = (head *)p - 1;
+	h->state = LIVE;
+	h->size = size;
+	uint32_t tail = TAIL;
+	memcpy(p + size, &tail, 4);
+	memset(p, 0xCD, size); /* new memory is never zero */
+	test_live_blocks++;
+	return p;
+}
+static head *check(void *p) {
+	head *h = (head *)p - 1;
+	uint32_t tail;
+	if (h->state == DEAD) test_fail("mock.c", 0, "memory is freed twice or used after free");
+	if (h->state != LIVE) test_fail("mock.c", 0, "free or realloc of something that malloc did not return");
+	memcpy(&tail, (uint8_t *)p + h->size, 4);
+	if (tail != TAIL) test_fail("mock.c", 0, "something wrote behind the end of a block");
+	return h;
+}
+void *malloc(size_t size) { return memalign(16, size); }
+void free(void *p) {
+	if (!p) return;
+	head *h = check(p);
+	h->state = DEAD;
+	memset(p, 0xDD, h->size); /* never reused: use after free reads 0xDD */
+	test_live_blocks--;
+}
+void *calloc(size_t n, size_t size) { return memset(malloc(n * size), 0, n * size); }
+void *realloc(void *p, size_t size) {
+	void *r = malloc(size);
+	if (p) {
+		size_t old = check(p)->size;
+		memcpy(r, p, old < size ? old : size);
+		free(p);
+	}
+	return r;
+}
+size_t malloc_usable_size(void *p) { return check(p)->size; }
+void *_malloc_r(struct _reent *r, size_t size) { return malloc(size); }
+void _free_r(struct _reent *r, void *p) { free(p); }
+void *_calloc_r(struct _reent *r, size_t n, size_t size) { return calloc(n, size); }
+void *_realloc_r(struct _reent *r, void *p, size_t size) { return realloc(p, size); }
+void *_memalign_r(struct _reent *r, size_t align, size_t size) { return memalign(align, size); }
+
+static struct { void *base; size_t size; } blocks[32];
+SceUID sceKernelAllocMemBlock(const char *name, SceKernelMemBlockType type, SceSize size, SceKernelAllocMemBlockOpt *opt) {
+	for (int i = 0; i < 32; i++) {
+		if (!blocks[i].base) {
+			blocks[i].base = take(size, 1024 * 1024);
+			blocks[i].size = size;
+			return i + 1;
+		}
+	}
+	return -1;
+}
+int sceKernelGetMemBlockBase(SceUID id, void **base) {
+	*base = blocks[id - 1].base;
+	return 0;
+}
+int sceKernelGetMemBlockInfoByAddr(void *p, SceKernelMemBlockInfo *info) {
+	info->mappedBase = arena;
+	info->mappedSize = sizeof(arena);
+	return 0;
+}
+int sceKernelGetFreeMemorySize(SceKernelFreeMemorySizeInfo *info) {
+	info->size_user = 32 << 20;
+	info->size_cdram = 16 << 20;
+	info->size_phycont = 8 << 20;
+	return 0;
+}
+void *sceKernelGetTLSAddr(int key) {
+	static uint32_t tls[256][4];
+	return tls[key & 255];
+}
+int sceAppMgrGetBudgetInfo(SceAppMgrBudgetInfo *info) { return -1; } /* a game, not a system app */
+int sceDisplayGetMaximumFrameBufResolution(int *w, int *h) { return 0; }
+
+/* No shader compiler: the tests load finished programs. */
+int shark_init(const char *path) { return -1; }
+
+/* sceGxm */
+int sceGxmVshInitialize(const SceGxmInitializeParams *p) { return 0; }
+int sceGxmCreateContext(const SceGxmContextParams *p, SceGxmContext **c) { *c = p->hostMem; return 0; }
+int sceGxmShaderPatcherCreate(const SceGxmShaderPatcherParams *p, SceGxmShaderPatcher **out) { *out = (SceGxmShaderPatcher *)blocks; return 0; }
+volatile unsigned int *sceGxmGetNotificationRegion(void) { static unsigned int region[512]; return region; }
+int sceGxmCreateRenderTarget(const SceGxmRenderTargetParams *p, SceGxmRenderTarget **out) { *out = (SceGxmRenderTarget *)blocks; return 0; }
+
+test_gxm_state test_gxm;
+struct SceGxmRegisteredProgram { const SceGxmProgram *program; };
+int sceGxmShaderPatcherRegisterProgram(SceGxmShaderPatcher *s, const SceGxmProgram *program, SceGxmShaderPatcherId *id) {
+	if (*(const uint32_t *)program != 0x00505847) return SCE_GXM_ERROR_INVALID_VALUE;
+	SceGxmRegisteredProgram *r = take(sizeof(*r), 16);
+	r->program = program;
+	*id = r;
+	test_gxm.registered++;
+	return 0;
+}
+int sceGxmShaderPatcherForceUnregisterProgram(SceGxmShaderPatcher *s, SceGxmShaderPatcherId id) { test_gxm.registered--; return 0; }
+int sceGxmShaderPatcherCreateVertexProgram(SceGxmShaderPatcher *s, SceGxmShaderPatcherId id, const SceGxmVertexAttribute *a, unsigned int na, const SceGxmVertexStream *st, unsigned int ns, SceGxmVertexProgram **out) {
+	*out = take(16, 16);
+	return 0;
+}
+int sceGxmShaderPatcherCreateFragmentProgram(SceGxmShaderPatcher *s, SceGxmShaderPatcherId id, SceGxmOutputRegisterFormat f, SceGxmMultisampleMode m, const SceGxmBlendInfo *b, const SceGxmProgram *v, SceGxmFragmentProgram **out) {
+	*out = take(16, 16);
+	return 0;
+}
+int sceGxmShaderPatcherCreateMaskUpdateFragmentProgram(SceGxmShaderPatcher *s, SceGxmFragmentProgram **out) { *out = take(16, 16); return 0; }
+unsigned int sceGxmGetPrecomputedVertexStateSize(const SceGxmVertexProgram *p) { return 256; }
+unsigned int sceGxmGetPrecomputedDrawSize(const SceGxmVertexProgram *p) { return 256; }
+int sceGxmSetVertexDefaultUniformBuffer(SceGxmContext *c, const void *p) { test_gxm.vertex_uniforms = p; return 0; }
+int sceGxmSetFragmentDefaultUniformBuffer(SceGxmContext *c, const void *p) { test_gxm.fragment_uniforms = p; return 0; }
+int sceGxmReserveVertexDefaultUniformBuffer(SceGxmContext *c, void **p) { *p = take(1024, 16); test_gxm.vertex_uniforms = *p; return 0; }
+int sceGxmReserveFragmentDefaultUniformBuffer(SceGxmContext *c, void **p) { *p = take(1024, 16); test_gxm.fragment_uniforms = *p; return 0; }
+int sceGxmSetVertexUniformBuffer(SceGxmContext *c, unsigned int i, const void *p) { test_gxm.vertex_buffer[i] = p; return 0; }
+int sceGxmSetFragmentUniformBuffer(SceGxmContext *c, unsigned int i, const void *p) { test_gxm.fragment_buffer[i] = p; return 0; }
+int sceGxmDraw(SceGxmContext *c, SceGxmPrimitiveType p, SceGxmIndexFormat f, const void *i, unsigned int n) { test_gxm.draws++; test_gxm.indices = n; return 0; }
+
+/* The parameter table of a GXP file */
+typedef struct { int32_t name; uint16_t category : 4, type : 4, components : 4, container : 4; uint8_t semantic, semantic_index; uint32_t elements; int32_t resource; } parameter;
+#define P(x) ((const parameter *)(x))
+static const uint8_t *bytes(const SceGxmProgram *p) { return (const uint8_t *)p; }
+static uint32_t word(const SceGxmProgram *p, int at) { return *(const uint32_t *)(bytes(p) + at); }
+unsigned int sceGxmProgramGetParameterCount(const SceGxmProgram *p) { return word(p, 0x24); }
+unsigned int sceGxmProgramGetDefaultUniformBufferSize(const SceGxmProgram *p) { return word(p, 0x64) * 4; }
+const SceGxmProgramParameter *sceGxmProgramGetParameter(const SceGxmProgram *p, unsigned int i) {
+	return (const SceGxmProgramParameter *)((const parameter *)(bytes(p) + 0x28 + word(p, 0x28)) + i);
+}
+const char *sceGxmProgramParameterGetName(const SceGxmProgramParameter *p) { return (const char *)p + P(p)->name; }
+const SceGxmProgramParameter *sceGxmProgramFindParameterByName(const SceGxmProgram *p, const char *name) {
+	for (unsigned int i = 0; i < sceGxmProgramGetParameterCount(p); i++) {
+		const SceGxmProgramParameter *x = sceGxmProgramGetParameter(p, i);
+		if (!strcmp(sceGxmProgramParameterGetName(x), name)) return x;
+	}
+	return NULL;
+}
+unsigned int sceGxmProgramParameterGetIndex(const SceGxmProgram *p, const SceGxmProgramParameter *x) { return P(x) - P(sceGxmProgramGetParameter(p, 0)); }
+SceGxmParameterCategory sceGxmProgramParameterGetCategory(const SceGxmProgramParameter *p) { return P(p)->category; }
+SceGxmParameterType sceGxmProgramParameterGetType(const SceGxmProgramParameter *p) { return P(p)->type; }
+unsigned int sceGxmProgramParameterGetComponentCount(const SceGxmProgramParameter *p) { return P(p)->components; }
+unsigned int sceGxmProgramParameterGetContainerIndex(const SceGxmProgramParameter *p) { return P(p)->container; }
+unsigned int sceGxmProgramParameterGetArraySize(const SceGxmProgramParameter *p) { return P(p)->elements; }
+unsigned int sceGxmProgramParameterGetResourceIndex(const SceGxmProgramParameter *p) { return P(p)->resource; }
+SceBool sceGxmProgramParameterIsSamplerCube(const SceGxmProgramParameter *p) { return P(p)->category == SCE_GXM_PARAMETER_CATEGORY_SAMPLER && (P(p)->semantic_index & 16); }
+
+/* Start */
+void test_fail(const char *file, int line, const char *what) {
+	sceClibPrintf("FAILED %s:%d: %s\n", file, line, what);
+	test_exit(1);
+}
+extern void (*__init_array_start[])(void), (*__init_array_end[])(void);
+void test_start(const char *name) {
+	for (void (**f)(void) = __init_array_start; f < __init_array_end; f++) (*f)();
+	for (const test_case *t = test_cases; t->name; t++) {
+		if (!name) {
+			sceClibPrintf("%s\n", t->name);
+		} else if (!strcmp(t->name, name)) {
+			t->run();
+			test_exit(0);
+		}
+	}
+	test_exit(name ? 3 : 0);
+}

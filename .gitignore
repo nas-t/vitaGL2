@@ -55,3 +55,7 @@ Temporary Items
 # Vita build stuffs
 *.a
 *.o
+
+# Output of tools/build.py and tests/run.py
+/build/
+__pycache__/
