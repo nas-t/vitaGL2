@@ -4,6 +4,8 @@ The same program is built with the original vitaGL (`0346b5f`) and with vitaGL2.
 results against what OpenGL ES 2.0 defines, runs four stress tests and measures the speed. `run.py` then compares the
 pictures of both versions, and those of vitaGL2 with the ones in `expected`. All shaders are compiled on the PC.
 
+One more scene, `package`, exists only in vitaGL2: 6 checks of [shader packages](../../docs/shader-package.md). All 6 are right.
+
     python tests/vita/build.py
     python tests/vita/run.py original vitagl2
     python tests/vita/run.py --bench original vitagl2 vitagl2 original original vitagl2

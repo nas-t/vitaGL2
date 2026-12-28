@@ -6,9 +6,11 @@ history of this repository.
 """
 import io
 import os
+import struct
 import subprocess
 import sys
 import tarfile
+import zlib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -17,6 +19,7 @@ OUT = ROOT / "build" / "vita"
 ORIGINAL = "0346b5f"  # the revision of vitaGL that vitaGL2 started from
 sys.path.insert(0, str(ROOT / "tools"))
 import build  # noqa: E402
+import vglpack  # noqa: E402
 
 LIBS = """vitaGL stdc++ c SceCommonDialog_stub m SceGxm_stub SceDisplay_stub SceAppMgr_stub mathneon vitashark
 ScePower_stub SceShaccCgExt taihen_stub SceShaccCg_stub SceKernelDmacMgr_stub""".split()
@@ -34,7 +37,14 @@ def shaders(out):
     for f in sorted((HERE / "shaders").iterdir()):
         other = f.with_suffix(".frag" if f.suffix == ".vert" else ".vert")
         run(compiler, "--es100", "--pair", other, f, "-o", out / (f.name + ".gxp"))
-    return sorted(out.glob("*.gxp"))
+    good, broken = out / "names.vglp", out / "broken.vglp"
+    vglpack.make(HERE / "packages/names.vert", HERE / "packages/names.frag", good)
+    data = bytearray(good.read_bytes())
+    gxp, = struct.unpack_from("<I", data, 64 + 4)
+    data[gxp + 4] = 9  # version of the GXP format
+    struct.pack_into("<I", data, 12, zlib.crc32(data[16:]))
+    broken.write_bytes(data)
+    return [*sorted(out.glob("*.gxp")), good, broken]
 
 
 def app(name, root, files):

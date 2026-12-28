@@ -52,7 +52,7 @@ static void say(const char *format, ...) {
 
 static void *load(const char *name, int *size) {
 	char path[128];
-	snprintf(path, sizeof(path), "app0:shaders/%s.gxp", name);
+	snprintf(path, sizeof(path), "app0:shaders/%s", name);
 	SceUID f = sceIoOpen(path, SCE_O_RDONLY, 0);
 	if (f < 0) {
 		say("ERROR: %s is missing\n", path);
@@ -71,7 +71,7 @@ static GLuint link_program(const char *name) {
 	for (int i = 0; i < 2; i++) {
 		char file[64];
 		int size;
-		snprintf(file, sizeof(file), "%s.%s", name, i ? "frag" : "vert");
+		snprintf(file, sizeof(file), "%s.%s.gxp", name, i ? "frag" : "vert");
 		void *data = load(file, &size);
 		GLuint s = glCreateShader(i ? GL_FRAGMENT_SHADER : GL_VERTEX_SHADER);
 		vglShaderGxpBinary(1, &s, data, size);
@@ -636,6 +636,71 @@ static void scene_uniforms(void) {
 	glUniformMatrix4fv(color.mvp, 1, GL_FALSE, identity);
 }
 
+#ifdef GL_PROGRAM_PACKAGE_VGL
+static GLuint load_package(const char *file, char *log, int log_size) {
+	int size;
+	GLint ok;
+	void *data = load(file, &size);
+	GLuint p = glCreateProgram();
+	glBindAttribLocation(p, 0, "position");
+	glBindAttribLocation(p, 1, "sample");
+	glProgramBinary(p, GL_PROGRAM_PACKAGE_VGL, data, size);
+	free(data);
+	glGetProgramiv(p, GL_LINK_STATUS, &ok);
+	glGetProgramInfoLog(p, log_size, NULL, log);
+	if (ok) return p;
+	glDeleteProgram(p);
+	return 0;
+}
+
+static void scene_package(void) {
+	static const float turn[9] = {0, 1, 0, 1, 0, 0, 0, 0, 1}, same[4] = {1, 0, 0, 1}, swapped[4] = {0, 1, 1, 0};
+	char text[256];
+	GLuint t[2], f, p = load_package("names.vglp", text, sizeof(text));
+	next_cell(), full(0, p != 0, 0, 1), expect("package loads", 0, 255, 0, 2);
+	if (!p) {
+		say("package: %s\n", text);
+		return;
+	}
+	t[0] = texture(GL_NEAREST, GL_CLAMP_TO_EDGE);
+	fill(pixels, 64, 255, 255, 255, 255);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 8, 8, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+	glUseProgram(p);
+	glUniformMatrix4fv(glGetUniformLocation(p, "mvp"), 1, GL_FALSE, identity);
+	glUniformMatrix3fv(glGetUniformLocation(p, "turn"), 1, GL_FALSE, turn);
+	glUniformMatrix2fv(glGetUniformLocation(p, "small"), 1, GL_FALSE, same);
+	glUniform2f(glGetUniformLocation(p, "window"), WIDTH, HEIGHT);
+	glUniform3f(glGetUniformLocation(p, "lamps[1].color"), 0, 0, 1);
+	glUniform1f(glGetUniformLocation(p, "lamps[1].power"), 0.5f);
+	glUniform1i(glGetUniformLocation(p, "texture"), 0);
+	next_cell(); // gl_FragCoord counts from the bottom left
+	int x = (cell % COLUMNS * CELL_W + CELL_W / 2) * 255 / WIDTH, y = (cell / COLUMNS * CELL_H + CELL_H / 2) * 255 / HEIGHT;
+	full(1, 1, 0.5f, 1), expect("gl_FragCoord in the window", x, y, 128, 3);
+	next_cell(), full(0, 1, 0.5f, 1), expect("mat3 and attribute sample", x + CELL_W * 255 / WIDTH, 0, 128, 3);
+	glUniformMatrix2fv(glGetUniformLocation(p, "small"), 1, GL_FALSE, swapped);
+	next_cell(), full(1, 1, 0.5f, 1), expect("mat2 swaps x and y", y, x + 2 * CELL_W * 255 / WIDTH, 128, 3);
+	// The same in a framebuffer, seen at a quarter of its height
+	f = target(&t[1], 64, GL_UNSIGNED_BYTE);
+	glViewport(0, 0, 64, 64);
+	glBindTexture(GL_TEXTURE_2D, t[0]);
+	glUniformMatrix2fv(glGetUniformLocation(p, "small"), 1, GL_FALSE, same);
+	glUniform2f(glGetUniformLocation(p, "window"), 64, 64);
+	full(1, 1, 0.5f, 1);
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+	glBindTexture(GL_TEXTURE_2D, t[1]);
+	use_tex();
+	next_cell(), textured(0.75f, 0.25f, 0.75f, 0.25f), expect("gl_FragCoord in a framebuffer", 191, 64, 128, 5);
+	glUseProgram(color.id);
+	GLuint bad = load_package("broken.vglp", text, sizeof(text)); // The checksum is right, but sceGxm cannot use the shader
+	next_cell(), full(0, !bad && strstr(text, "vertex"), 0, 1), expect("broken shader is refused", 0, 255, 0, 2);
+	say("package: %s\n", text);
+	if (bad) glDeleteProgram(bad);
+	glDeleteFramebuffers(1, &f);
+	glDeleteTextures(2, t);
+	glDeleteProgram(p);
+}
+#endif
+
 // Changes between two draws of one frame must not reach the first draw
 static void scene_updates(void) {
 	GLuint b, t;
@@ -1027,6 +1092,9 @@ int main(void) {
 	SCENE(uniforms);
 	SCENE(updates);
 	SCENE(copy);
+#ifdef GL_PROGRAM_PACKAGE_VGL
+	SCENE(package);
+#endif
 
 speed:
 	prepare_bench();
