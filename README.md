@@ -1,6 +1,6 @@
 # vitaGL2
 
-This repository continues [vitaGL](https://github.com/Rinnegatamante/vitaGL) (starting at commit `0346b5f`, tag `baseline-vitagl-0346b5f`) and stays compatible with it: same library name, same header, same flags. The plan is in [vitaGL2_Entwicklungsplan.md](vitaGL2_Entwicklungsplan.md) (German). What is known to be missing is in [docs/gles2-gaps.md](docs/gles2-gaps.md), how shaders from vita-shaderc are used in [docs/vita-shaderc.md](docs/vita-shaderc.md) and [docs/shader-package.md](docs/shader-package.md).
+This repository continues [vitaGL](https://github.com/Rinnegatamante/vitaGL) (starting at commit `0346b5f`, tag `baseline-vitagl-0346b5f`) and stays compatible with it: same library name, same header, same flags. The plan is in [vitaGL2_Entwicklungsplan.md](vitaGL2_Entwicklungsplan.md) (German). What is known to be missing is in [docs/gles2-gaps.md](docs/gles2-gaps.md), how shaders from vita-shaderc are used in [docs/vita-shaderc.md](docs/vita-shaderc.md) and [docs/shader-package.md](docs/shader-package.md). How the source is divided and when memory may be freed is in [docs/architecture.md](docs/architecture.md).
 
 Without make, for example on Windows, with `VITASDK` set:
 
@@ -9,6 +9,7 @@ Without make, for example on Windows, with `VITASDK` set:
 |`python tools/build.py`| `build/default/libvitaGL.a`|
 |`python tools/build.py --matrix`| Compiles the library once with every flag|
 |`python tests/run.py`| Runs the tests on the PC. They use an emulated CPU and a replacement for sceGxm, so nothing is drawn. Needs Python with unicorn, on Windows inside WSL|
+|`python tests/layers.py`| Checks that the parts of the library stay apart, see [docs/architecture.md](docs/architecture.md)|
 |`python tools/inventory.py`| Lists the functions, see [docs/api-inventory.md](docs/api-inventory.md)|
 
 The rest of this file is the description of vitaGL.

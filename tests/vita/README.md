@@ -4,7 +4,8 @@ The same program is built with the original vitaGL (`0346b5f`) and with vitaGL2.
 results against what OpenGL ES 2.0 defines, runs four stress tests and measures the speed. `run.py` then compares the
 pictures of both versions, and those of vitaGL2 with the ones in `expected`. All shaders are compiled on the PC.
 
-One more scene, `package`, exists only in vitaGL2: 6 checks of [shader packages](../../docs/shader-package.md). All 6 are right.
+Two more scenes exist only in vitaGL2: `package`, 6 checks of [shader packages](../../docs/shader-package.md), and `lifetime`,
+10 checks that nothing is freed or read too early (see [architecture.md](../../docs/architecture.md)). All 16 are right.
 
     python tests/vita/build.py
     python tests/vita/run.py original vitagl2
@@ -30,15 +31,19 @@ Speed in microseconds per frame at 480 x 272, CPU 444 MHz, GPU 222 MHz, median o
 
 | Test | original CPU | vitaGL2 CPU | original all | vitaGL2 all |
 |---|---|---|---|---|
-| 1000 small draws | 2973 | 2819 | 4536 | 4389 |
-| 1000 draws with a new matrix | 3277 | 3275 | 5263 | 5232 |
-| 1000 texture, blend and viewport changes | 5269 | 5136 | 7977 | 7845 |
-| One draw with 40000 triangles | 49 | 49 | 3036 | 3032 |
-| 30 blended layers | 136 | 131 | 5963 | 5957 |
-| Long pixel shader, 4 layers | 58 | 58 | 2255 | 2263 |
-| 20 framebuffer changes | 7770 | 7770 | 10984 | 10948 |
-| 200 buffer updates | 18057 | 17986 | 19078 | 19005 |
-| 8 texture uploads of 256 KB | 7351 | 7326 | 8177 | 8147 |
+| 1000 small draws | 2993 | 2955 | 4549 | 4512 |
+| 1000 draws with a new matrix | 3290 | 3281 | 5276 | 5268 |
+| 1000 texture, blend and viewport changes | 5268 | 5396 | 7971 | 8093 |
+| One draw with 40000 triangles | 66 | 50 | 3036 | 3031 |
+| 30 blended layers | 151 | 135 | 5965 | 5959 |
+| Long pixel shader, 4 layers | 74 | 58 | 2265 | 2256 |
+| 20 framebuffer changes | 7786 | 7767 | 10965 | 10959 |
+| 200 buffer updates | 18060 | 18113 | 19079 | 19127 |
+| 8 texture uploads of 256 KB | 7334 | 7257 | 8155 | 8072 |
+
+Differences below about 10 percent of CPU time say nothing: where the linker puts the code changes the result that much. 2200
+or 4400 bytes that never run, added to the same library, moved "small draws" from 2955 to 2750 or 2940 and "a new matrix" from
+3280 to 3070 or 3390. Even eight calls of `sceClibMemcpy` (`copy`), which use no code of the library, took 6.7 to 8.5 ms.
 
 Texture uploads are nearly only copying. Their time differed between starts by up to 70 percent (4.3 to 7.3 ms CPU) with the
 same library, so compare them only over several starts. Next candidates for faster code: buffer updates (90 microseconds for

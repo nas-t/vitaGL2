@@ -701,6 +701,88 @@ static void scene_package(void) {
 }
 #endif
 
+#ifdef GL_PROGRAM_PACKAGE_VGL
+// What the GPU still needs stays, and what the CPU reads is finished. The original vitaGL frees or reads some of it too early
+static void scene_lifetime(void) {
+	GLuint t, f, b, a[2], p[4];
+	uint8_t c[4] = {0};
+	f = target(&t, 64, GL_UNSIGNED_BYTE);
+	glViewport(0, 0, 64, 64);
+	for (int i = 0; i < 40; i++) full(1, 0, 0, 1); // Some work for the GPU
+	full(0, 1, 0, 1);
+	glGenerateMipmap(GL_TEXTURE_2D);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST_MIPMAP_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+	use_tex();
+	next_cell(), textured(0, 0, 8, 8), expect("mipmaps of a rendered texture", 0, 255, 0, 2);
+
+	glUseProgram(color.id);
+	glBindFramebuffer(GL_FRAMEBUFFER, f);
+	glViewport(0, 0, 64, 64);
+	for (int i = 0; i < 40; i++) full(1, 0, 0, 1);
+	full(0, 0, 1, 1);
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+	next_cell(), full(1, 1, 1, 1);
+	glBindFramebuffer(GL_FRAMEBUFFER, f);
+	glReadPixels(32, 32, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, c);
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+	full(c[0] / 255.0f, c[1] / 255.0f, c[2] / 255.0f, 1), expect("glReadPixels after another scene", 0, 0, 255, 2);
+	glDeleteFramebuffers(1, &f);
+	glDeleteTextures(1, &t);
+
+	vertex v[4], *m;
+	for (int i = 0; i < 4; i++) v[i] = (vertex){i & 1 ? 1 : -1, i & 2 ? 1 : -1, 0, 1, {1, 0, 0, 1}};
+	glGenVertexArrays(2, a);
+	glGenBuffers(1, &b);
+	glBindBuffer(GL_ARRAY_BUFFER, b);
+	glBufferData(GL_ARRAY_BUFFER, sizeof(v), v, GL_DYNAMIC_DRAW);
+	for (int i = 0; i < 2; i++) {
+		glBindVertexArray(a[i]);
+		glEnableVertexAttribArray(0);
+		glEnableVertexAttribArray(1);
+		glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, sizeof(vertex), 0);
+		glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, sizeof(vertex), (void *)16);
+	}
+	next_cell(), glDrawArrays(GL_TRIANGLE_STRIP, 0, 4), expect("before glMapBuffer", 255, 0, 0, 2);
+	m = glMapBuffer(GL_ARRAY_BUFFER, GL_READ_ONLY);
+	float red = m ? m[3].c[0] : 0;
+	glUnmapBuffer(GL_ARRAY_BUFFER);
+	m = glMapBuffer(GL_ARRAY_BUFFER, GL_WRITE_ONLY);
+	for (int i = 0; m && i < 4; i++) m[i].c[1] = 1; // Red stays
+	glUnmapBuffer(GL_ARRAY_BUFFER);
+	next_cell(), glDrawArrays(GL_TRIANGLE_STRIP, 0, 4), expect("after glMapBuffer", 255, 255, 0, 2);
+	glDeleteBuffers(1, &b);
+	glBindVertexArray(a[0]);
+	next_cell(), glDrawArrays(GL_TRIANGLE_STRIP, 0, 4), expect("deleted buffer in a vertex array", 255, 255, 0, 2);
+	glBindVertexArray(0);
+	glDeleteVertexArrays(2, a);
+	next_cell(), full(red, 0, 1, 1), expect("reading a mapped buffer", 255, 0, 255, 2);
+
+	uint8_t data[8 * 8 * 4]; // Other shaders take the place of deleted ones before the GPU has run them
+	fill(data, 64, 0, 255, 255, 255);
+	t = texture(GL_NEAREST, GL_CLAMP_TO_EDGE);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 8, 8, 0, GL_RGBA, GL_UNSIGNED_BYTE, data);
+	for (int i = 0; i < 4; i++) {
+		p[i] = link_program(i & 1 ? "tex" : "color");
+		glUseProgram(p[i]);
+		glUniformMatrix4fv(glGetUniformLocation(p[i], "mvp"), 1, GL_FALSE, identity);
+		next_cell();
+		if (i & 1) {
+			glUniform1i(glGetUniformLocation(p[i], "image"), 0);
+			glUniform4f(glGetUniformLocation(p[i], "tint"), 1, 1, 1, 1);
+			textured(0, 0, 1, 1), expect("deleted texture program", 0, 255, 255, 2);
+		} else {
+			full(1, 0.5f, 0, 1), expect("deleted color program", 255, 128, 0, 2);
+		}
+		glUseProgram(color.id);
+		glDeleteProgram(p[i]);
+	}
+	glDeleteTextures(1, &t);
+}
+#endif
+
 // Changes between two draws of one frame must not reach the first draw
 static void scene_updates(void) {
 	GLuint b, t;
@@ -1094,6 +1176,7 @@ int main(void) {
 	SCENE(copy);
 #ifdef GL_PROGRAM_PACKAGE_VGL
 	SCENE(package);
+	SCENE(lifetime);
 #endif
 
 speed:

@@ -44,11 +44,21 @@ State after the first step of vitaGL2. Everything here was found by reading the 
   **This can change the picture of ports that rely on the old behaviour:** a shader that multiplies a color with the whole
   texel instead of with its alpha draws black instead of colored text.
 * The library compiles with `HAVE_PTHREAD=1` again.
+* `glMapBuffer` and `glMapBufferRange` keep the contents of the buffer. vitaGL gave new memory with undefined contents after a
+  draw. With `GL_READ_ONLY` nothing is copied; writing without `GL_MAP_INVALIDATE_BUFFER_BIT` or `GL_MAP_UNSYNCHRONIZED_BIT`
+  **now costs a copy of the buffer** if the GPU may still read it.
+* A deleted buffer stays alive in vertex array objects that are not bound. vitaGL drew with freed memory.
+* `glGenerateMipmap` and `glReadPixels` wait until the texture or framebuffer they read is finished. **That can cost time in
+  ports that do it every frame**; `READBACKS_SPEEDHACK` switches it off for `glReadPixels`.
+* `glDeleteProgram`, `glLinkProgram` and `glProgramBinary` no longer wait for the GPU while a scene is open. The shaders are
+  freed 4 frames later.
+* `glEndQuery` without a query gives `GL_INVALID_OPERATION` instead of a crash, and a loop that waits for
+  `GL_QUERY_RESULT_AVAILABLE` ends.
+* `vglSetDisplayBufferCount` ignores numbers the library has no room for.
 
 ## Known differences from the specification
 
 * Renderbuffers can only be depth and stencil buffers. `GL_RGBA4`, `GL_RGB565` and `GL_RGB5_A1` are rejected.
-* Vertex attributes keep pointing to a buffer after it has been deleted.
 * Only one shader per type can be attached; a second one replaces the first.
 * `glCompileShader` and `vglShaderGxpBinary` on a shader that a linked program uses change that program.
 * `glGetActiveUniform` and `glGetUniformfv` describe matrices as arrays of vectors if the program came from
