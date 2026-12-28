@@ -118,7 +118,13 @@ void *frame_rt_purge_list[FRAME_PURGE_SLOTS][FRAME_PURGE_RENDERTARGETS_LIST_SIZE
 int frame_purge_idx = 0; // Index for currently populatable purge list
 int frame_elem_purge_idx = 0; // Index for currently populatable purge list element
 int frame_rt_purge_idx = 0; // Index for currently populatable purge list rendertarget
-static int frame_purge_clean_idx = FRAME_PURGE_SLOTS - FRAME_PURGE_FREQ + 1;
+static int frame_purge_clean_idx; // Index for next purge list to free
+typedef struct purge_chunk {
+	struct purge_chunk *next;
+	int num;
+	void *elem[1022];
+} purge_chunk;
+static purge_chunk *purge_overflow[FRAME_PURGE_SLOTS][2]; // Elements and rendertargets that did not fit in the purge lists
 SceUID gc_mutex[2];
 static int gc_thread_priority = 0x10000100;
 static int gc_thread_affinity = 0;
@@ -242,7 +248,7 @@ render_target *get_free_render_target(int w, int h, SceGxmMultisampleMode sample
 void __mark_rt_as_dirty(render_target *rt) {
 	rt->ref_count--;
 	if (!rt->ref_count) {
-		_mark_rt_as_dirty(rt->rt);
+		purge_render_target(rt->rt);
 		rt->rt = NULL;
 	}
 }
@@ -289,6 +295,24 @@ static void display_queue_callback(const void *callbackData) {
 	}
 }
 
+void purge_list_overflow(void *x, GLboolean is_rt) {
+	purge_chunk **list = &purge_overflow[frame_purge_idx][is_rt];
+	if (!*list || (*list)->num == sizeof((*list)->elem) / sizeof(void *)) {
+#ifdef DEBUG_GC
+		vgl_log("%s:%d Garbage collector overflow. Consider increasing %s.\n", __FILE__, __LINE__, is_rt ? "FRAME_PURGE_RENDERTARGETS_LIST_SIZE" : "FRAME_PURGE_LIST_SIZE");
+#endif
+		purge_chunk *c = (purge_chunk *)vgl_malloc(sizeof(purge_chunk), VGL_MEM_EXTERNAL);
+		if (!c) {
+			vgl_log("%s:%d Out of memory: 0x%08X will never be freed.\n", __FILE__, __LINE__, x);
+			return;
+		}
+		c->next = *list;
+		c->num = 0;
+		*list = c;
+	}
+	(*list)->elem[(*list)->num++] = x;
+}
+
 static void garbage_collect(int slot) {
 	int i;
 	for (i = 0; i < FRAME_PURGE_LIST_SIZE; i++) {
@@ -305,6 +329,20 @@ static void garbage_collect(int slot) {
 		sceGxmDestroyRenderTarget(frame_rt_purge_list[slot][i]);
 	}
 	vgl_memset(frame_rt_purge_list[slot], 0, i * sizeof (void *));
+	for (int is_rt = 0; is_rt < 2; is_rt++) {
+		while (purge_overflow[slot][is_rt]) {
+			purge_chunk *c = purge_overflow[slot][is_rt];
+			purge_overflow[slot][is_rt] = c->next;
+			for (i = 0; i < c->num; i++) {
+				if (is_rt) {
+					sceGxmDestroyRenderTarget(c->elem[i]);
+				} else {
+					vgl_free(c->elem[i]);
+				}
+			}
+			vgl_free(c);
+		}
+	}
 }
 
 void drain_garbage_collector(void) {
@@ -391,6 +429,9 @@ void init_gxm(void) {
 		shark_set_warnings_level(SHARK_WARN_HIGH);
 #endif
 	}
+
+	// The GPU may still be busy with as many frames as there are buffers waiting in the display queue
+	frame_purge_clean_idx = FRAME_PURGE_SLOTS - FRAME_PURGE_FREQ + (gxm_display_buffer_count > FRAME_PURGE_FREQ ? 0 : 1);
 
 #ifndef HAVE_SINGLE_THREADED_GC
 	// Initializing garbage collector
@@ -821,7 +862,7 @@ void vglUseTripleBuffering(GLboolean usage) {
 
 void vglSetDisplayBufferCount(int count) {
 #ifndef SKIP_ERROR_HANDLING
-	if (count < 0) {
+	if (count < 1 || count > DISPLAY_MAX_BUFFER_COUNT) {
 		SET_GL_ERROR_WITH_VALUE(GL_INVALID_VALUE, count)
 	}
 #endif
