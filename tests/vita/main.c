@@ -433,12 +433,17 @@ static void scene_formats(void) {
 	glCompressedTexImage2D(GL_TEXTURE_2D, 0, GL_COMPRESSED_RGB_S3TC_DXT1_EXT, 8, 8, 0, 32, blocks);
 	textured(0, 0, 1, 1);
 	expect("DXT1", 0, 255, 0, 3);
+	next_cell(); // Its alpha darkens a white cell
+	glUseProgram(color.id), full(1, 1, 1, 1), use_tex();
+	glBindTexture(GL_TEXTURE_2D, t[7]);
+	glEnable(GL_BLEND), glBlendFunc(GL_ZERO, GL_SRC_ALPHA), textured(0, 0, 1, 1), glDisable(GL_BLEND);
+	expect("alpha of ALPHA", 200, 200, 200, 3);
 	glDeleteTextures(9, t);
 }
 
 static void scene_sampling(void) {
 	uint8_t data[64 * 64 * 4];
-	GLuint t[8];
+	GLuint t[11];
 	use_tex();
 	static const GLenum wraps[] = {GL_REPEAT, GL_CLAMP_TO_EDGE, GL_MIRRORED_REPEAT};
 	for (int i = 0; i < 3; i++) { // Left half red, right half green; the middle shows s = 1.25
@@ -486,7 +491,30 @@ static void scene_sampling(void) {
 	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, 5, 5, 0, GL_RGB, GL_UNSIGNED_BYTE, data);
 	textured(0, 0, 1, 1);
 	expect("unpack alignment", 0, 255, 0, 2);
-	glDeleteTextures(8, t);
+	next_cell(); // The same without padding
+	for (int k = 0; k < 75; k++) data[k] = k % 3 == 1 ? 255 : 0;
+	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+	t[8] = texture(GL_NEAREST, GL_CLAMP_TO_EDGE);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, 5, 5, 0, GL_RGB, GL_UNSIGNED_BYTE, data);
+	glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+	textured(0, 0, 1, 1);
+	expect("unpack alignment 1", 0, 255, 0, 2);
+	for (int k = 0; k < 2; k++) { // 64 x 16 texels: the levels 5 and 3
+		next_cell();
+		t[9 + k] = texture(GL_NEAREST_MIPMAP_NEAREST, GL_REPEAT);
+		for (int level = 0, w = 64, h = 16; level < 7; level++, w = w > 1 ? w / 2 : 1, h = h > 1 ? h / 2 : 1) {
+			fill(data, w * h, level == 5 - 2 * k ? 0 : 255, level == 5 - 2 * k ? 255 : 0, 0, 255);
+			glTexImage2D(GL_TEXTURE_2D, level, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, data);
+		}
+		textured(0, 0, k ? 4 : 18, k ? 4 : 18);
+		expect("levels of a flat texture", 0, 255, 0, 2);
+	}
+	next_cell(); // Changing one level while the GPU still needs the old one
+	fill(data, 8 * 2, 0, 0, 255, 255);
+	glTexSubImage2D(GL_TEXTURE_2D, 3, 0, 0, 8, 2, GL_RGBA, GL_UNSIGNED_BYTE, data);
+	textured(0, 0, 4, 4);
+	expect("changed level", 0, 0, 255, 2);
+	glDeleteTextures(11, t);
 }
 
 static void scene_cube(void) {
