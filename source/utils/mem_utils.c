@@ -357,6 +357,10 @@ static GLboolean heap_blk_try_extend(vglMemType type, tm_block_t *block, uint32_
 	}
 
 	uint32_t needed_from_free = new_size - block->size;
+	if (curblk->size - needed_from_free < MIN_FREE_BLOCK_SIZE) { // The rest would be too small for a block
+		needed_from_free = curblk->size;
+		new_size = available;
+	}
 	if (curblk->prev) {
 		curblk->prev->next = curblk->next;
 	} else {
@@ -417,7 +421,7 @@ static void *heap_realloc(vglMemType type, void *ptr, uint32_t size) {
 	// Everything failed, so alloc a new block of the requested size and move data on it
 	void *newptr = heap_alloc(type, size, MEM_ALIGNMENT);
 	if (newptr) {
-		vgl_fast_memcpy(newptr, ptr, block->size - 4);
+		vgl_fast_memcpy(newptr, ptr, block->size - MIN_FREE_BLOCK_SIZE); // Without the footer, it would end up in the one of the new block
 		heap_blk_free((uintptr_t)ptr, type);
 	}
 	return newptr;
