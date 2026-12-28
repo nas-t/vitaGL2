@@ -91,6 +91,17 @@ static inline __attribute__((always_inline)) SceGxmTextureFormat vglGetTexFormat
 	SceGxmTextureInternal *tex = (SceGxmTextureInternal *)texture;
 	return (SceGxmTextureFormat)(tex->control_words[1] & 0x1F000000 | tex->control_words[0] & 0x80000000 | ((tex->control_words[3] >> 16) & 0x7000));
 }
+// In shaders, GL_ALPHA textures are (0, 0, 0, a). They are stored as (1, 1, 1, a), which the fixed function pipeline needs.
+// Returns tex, or for such a texture a changed copy in tmp
+static inline __attribute__((always_inline)) const SceGxmTexture *vglGetShaderTexture(SceGxmTexture *texture, SceGxmTexture *tmp) {
+	if (vglGetTexFormat(texture) != SCE_GXM_TEXTURE_FORMAT_U8_R111) {
+		return texture;
+	}
+	*tmp = *texture;
+	SceGxmTextureInternal *tex = (SceGxmTextureInternal *)tmp;
+	tex->control_words[3] = tex->control_words[3] & ~(0x7000u << 16) | (SCE_GXM_TEXTURE_SWIZZLE1_R000 << 16);
+	return tmp;
+}
 static inline __attribute__((always_inline)) void vglGetTexSizes(SceGxmTexture *texture, uint32_t *w, uint32_t *h) {
 	SceGxmTextureInternal *tex = (SceGxmTextureInternal *)texture;
 	uint32_t word1 = tex->control_words[1];

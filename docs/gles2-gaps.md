@@ -40,6 +40,9 @@ State after the first step of vitaGL2. Everything here was found by reading the 
   is no multiple of 4 bytes (for example fonts with one byte per texel and an odd width), the texture is slanted and
   vitaGL2 reads behind the end of the data. They need `glPixelStorei(GL_UNPACK_ALIGNMENT, 1)`.
 * `GL_UNPACK_ROW_LENGTH` also counts for `glTexImage2D`, not only for `glTexSubImage2D`.
+* `GL_ALPHA` textures give (0, 0, 0, a) in shaders. vitaGL gave (1, 1, 1, a), which only fixed function drawing still does.
+  **This can change the picture of ports that rely on the old behaviour:** a shader that multiplies a color with the whole
+  texel instead of with its alpha draws black instead of colored text.
 * The library compiles with `HAVE_PTHREAD=1` again.
 
 ## Known differences from the specification
@@ -54,7 +57,6 @@ State after the first step of vitaGL2. Everything here was found by reading the 
   in between.
 * `glTexImage2D` with level 0 discards the other levels, so level 0 must come first. Cube maps have no mipmaps.
 * `GL_PACK_ALIGNMENT` does not exist: `glReadPixels` always writes rows without padding.
-* `GL_ALPHA` textures give (1, 1, 1, a) in shaders instead of (0, 0, 0, a). Fixed function drawing shares the format.
 * `glValidateProgram` only repeats the result of the link.
 * Fixed function drawing makes its Cg shaders at run time and therefore needs `libshacccg.suprx`.
 * `glGetString(GL_VERSION)` says OpenGL ES 2.0 although the points above are open.

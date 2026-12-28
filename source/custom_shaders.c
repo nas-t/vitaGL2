@@ -1062,7 +1062,8 @@ void _glMultiDrawArrays_CustomShadersIMPL(SceGxmPrimitiveType gxm_p, uint16_t *i
 				vglSetTexLodBias(&tex->gxm_tex, tex->lod_bias);
 				tex->overridden = GL_FALSE;
 			}
-			sceGxmSetFragmentTexture(gxm_context, i, &tex->gxm_tex);
+			SceGxmTexture tmp_tex;
+			sceGxmSetFragmentTexture(gxm_context, i, vglGetShaderTexture(&tex->gxm_tex, &tmp_tex));
 #ifdef HAVE_GLSL_TEXTURE_SIZE
 			update_texture_size_uniform(p->frag_texunits[i], tex);
 #endif
@@ -1100,7 +1101,8 @@ void _glMultiDrawArrays_CustomShadersIMPL(SceGxmPrimitiveType gxm_p, uint16_t *i
 				vglSetTexMipmapCount(&tex->gxm_tex, tex->use_mips ? tex->mip_count : 0);
 				tex->overridden = GL_FALSE;
 			}
-			sceGxmSetVertexTexture(gxm_context, i, &tex->gxm_tex);
+			SceGxmTexture tmp_tex;
+			sceGxmSetVertexTexture(gxm_context, i, vglGetShaderTexture(&tex->gxm_tex, &tmp_tex));
 #ifndef SAMPLERS_SPEEDHACK
 		}
 #endif
@@ -1341,7 +1343,8 @@ GLboolean _glDrawArrays_CustomShadersIMPL(GLint first, GLsizei count, GLboolean 
 				vglSetTexLodBias(&tex->gxm_tex, tex->lod_bias);
 				tex->overridden = GL_FALSE;
 			}
-			sceGxmSetFragmentTexture(gxm_context, i, &tex->gxm_tex);
+			SceGxmTexture tmp_tex;
+			sceGxmSetFragmentTexture(gxm_context, i, vglGetShaderTexture(&tex->gxm_tex, &tmp_tex));
 #ifdef HAVE_GLSL_TEXTURE_SIZE
 			update_texture_size_uniform(p->frag_texunits[i], tex);
 #endif
@@ -1379,7 +1382,8 @@ GLboolean _glDrawArrays_CustomShadersIMPL(GLint first, GLsizei count, GLboolean 
 				vglSetTexMipmapCount(&tex->gxm_tex, tex->use_mips ? tex->mip_count : 0);
 				tex->overridden = GL_FALSE;
 			}
-			sceGxmSetVertexTexture(gxm_context, i, &tex->gxm_tex);
+			SceGxmTexture tmp_tex;
+			sceGxmSetVertexTexture(gxm_context, i, vglGetShaderTexture(&tex->gxm_tex, &tmp_tex));
 #ifndef SAMPLERS_SPEEDHACK
 		}
 #endif
@@ -1622,7 +1626,8 @@ GLboolean _glDrawElements_CustomShadersIMPL(uint16_t *idx_buf, GLsizei count, ui
 				vglSetTexLodBias(&tex->gxm_tex, tex->lod_bias);
 				tex->overridden = GL_FALSE;
 			}
-			sceGxmSetFragmentTexture(gxm_context, i, &tex->gxm_tex);
+			SceGxmTexture tmp_tex;
+			sceGxmSetFragmentTexture(gxm_context, i, vglGetShaderTexture(&tex->gxm_tex, &tmp_tex));
 #ifdef HAVE_GLSL_TEXTURE_SIZE
 			update_texture_size_uniform(p->frag_texunits[i], tex);
 #endif
@@ -1660,7 +1665,8 @@ GLboolean _glDrawElements_CustomShadersIMPL(uint16_t *idx_buf, GLsizei count, ui
 				vglSetTexMipmapCount(&tex->gxm_tex, tex->use_mips ? tex->mip_count : 0);
 				tex->overridden = GL_FALSE;
 			}
-			sceGxmSetVertexTexture(gxm_context, i, &tex->gxm_tex);
+			SceGxmTexture tmp_tex;
+			sceGxmSetVertexTexture(gxm_context, i, vglGetShaderTexture(&tex->gxm_tex, &tmp_tex));
 #ifndef SAMPLERS_SPEEDHACK
 		}
 #endif
@@ -1949,7 +1955,8 @@ void _vglDrawObjects_CustomShadersIMPL() {
 #ifndef TEXTURES_SPEEDHACK
 			tex->last_frame = vgl_framecount;
 #endif
-			sceGxmSetFragmentTexture(gxm_context, i, &tex->gxm_tex);
+			SceGxmTexture tmp_tex;
+			sceGxmSetFragmentTexture(gxm_context, i, vglGetShaderTexture(&tex->gxm_tex, &tmp_tex));
 #ifdef HAVE_GLSL_TEXTURE_SIZE
 			update_texture_size_uniform(p->frag_texunits[i], tex);
 #endif
