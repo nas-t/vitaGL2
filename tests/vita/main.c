@@ -787,6 +787,82 @@ static void scene_lifetime(void) {
 #endif
 
 // Changes between two draws of one frame must not reach the first draw
+// One block of 4 x 4 texels in one color: 0 red, 1 green, 2 blue, 3 yellow. Returns its size
+static int solid_block(GLenum format, int c, uint8_t *p) {
+	int r = c == 0 || c == 3, g = c == 1 || c == 3, b = c == 2, size = 8;
+	memset(p, 0, 16);
+	if (format == GL_COMPRESSED_RGBA_S3TC_DXT5_EXT) p[0] = p[1] = 255, p += 8, size = 16;
+	if (format == GL_COMPRESSED_RGBA8_ETC2_EAC) p[0] = 255, p[1] = 13, p += 8, size = 16; // Factor 0
+	if (format == GL_ETC1_RGB8_OES || format == GL_COMPRESSED_RGBA8_ETC2_EAC) {
+		p[0] = r * 248, p[1] = g * 248, p[2] = b * 248, p[3] = 2;
+	} else {
+		uint16_t c565 = r * 31 << 11 | g * 63 << 5 | b * 31, c555 = r * 31 << 10 | g * 31 << 5 | b * 31;
+		memcpy(p, format == GL_ATC_RGB_AMD ? &c555 : &c565, 2);
+		memcpy(p + 2, &c565, 2);
+	}
+	return size;
+}
+
+static void solid_level(GLenum format, int level, int w, int h, int c, int special, int special_c) {
+	static uint8_t data[32 * 1024];
+	int n = ((w + 3) / 4) * ((h + 3) / 4), size = 0;
+	for (int i = 0; i < n; i++) size += solid_block(format, i == special ? special_c : c, data + size);
+	glCompressedTexImage2D(GL_TEXTURE_2D, level, format, w, h, 0, size, data);
+}
+
+static void scene_compressed(void) {
+	const float w = CELL_W - 4, h = CELL_H - 4;
+	use_tex();
+	GLuint t[16];
+	int n = 0;
+
+	// Levels of 8 x 8 texels down to 1 x 1, each in its own color
+	t[n++] = texture(GL_NEAREST_MIPMAP_NEAREST, GL_REPEAT);
+	for (int l = 0; l < 4; l++) solid_level(GL_COMPRESSED_RGB_S3TC_DXT1_EXT, l, 8 >> l, 8 >> l, l, -1, 0);
+	for (int l = 0; l < 4; l++) {
+		static const uint8_t c[4][3] = {{255, 0, 0}, {0, 255, 0}, {0, 0, 255}, {255, 255, 0}};
+		next_cell();
+		textured(0, 0, (1 << l) * w / 8, (1 << l) * h / 8);
+		expect("small DXT1 levels", c[l][0], c[l][1], c[l][2], 3);
+	}
+
+	// 33 x 130 texels: the block at 1, 9 of level 1 (16 x 65) is red
+	t[n++] = texture(GL_NEAREST_MIPMAP_NEAREST, GL_CLAMP_TO_EDGE);
+	for (int l = 0; l < 8; l++) solid_level(GL_COMPRESSED_RGB_S3TC_DXT1_EXT, l, 33 >> l ? 33 >> l : 1, 130 >> l, 2, l == 1 ? 9 * 4 + 1 : -1, 0);
+	next_cell();
+	const float s = 6.f / 16, r = 38.f / 65, ds = w / 33, dr = h / 130;
+	textured(s - ds, r - dr, s + ds, r + dr);
+	expect("level 1 of 33 x 130", 255, 0, 0, 3);
+
+#ifdef GL_PROGRAM_PACKAGE_VGL
+	// A green texture is drawn, then two blocks become red and blue
+	static const struct { const char *name; GLenum format, hint; } c[] = {
+		{"part of DXT1", GL_COMPRESSED_RGB_S3TC_DXT1_EXT, GL_FASTEST}, {"part of DXT5", GL_COMPRESSED_RGBA_S3TC_DXT5_EXT, GL_FASTEST},
+		{"part of ETC1", GL_ETC1_RGB8_OES, GL_FASTEST}, {"part of ETC2", GL_COMPRESSED_RGBA8_ETC2_EAC, GL_FASTEST},
+		{"part of ETC2 as DXT5", GL_COMPRESSED_RGBA8_ETC2_EAC, GL_NICEST}, {"part of ATC", GL_ATC_RGB_AMD, GL_FASTEST}};
+	for (int i = 0; i < 6; i++) {
+		uint8_t data[32];
+		int size = solid_block(c[i].format, 0, data);
+		size += solid_block(c[i].format, 2, data + size);
+		glHint(GL_TEXTURE_COMPRESSION_HINT, c[i].hint);
+		t[n++] = texture(GL_NEAREST, GL_CLAMP_TO_EDGE);
+		solid_level(c[i].format, 0, 64, 16, 1, -1, 0);
+		next_cell();
+		textured(0, 0, 1, 1);
+		expect(c[i].name, 0, 255, 0, 10); // The GPU draws this later, but with the old blocks
+		glCompressedTexSubImage2D(GL_TEXTURE_2D, 0, 36, 8, 8, 4, c[i].format, size, data);
+		for (int k = 0; k < 2; k++) {
+			next_cell();
+			float x = (38 + 4 * k) / 64.f, y = 10 / 16.f;
+			textured(x - 4 / 64.f, y - 4 / 16.f, x + 4 / 64.f, y + 4 / 16.f);
+			expect(c[i].name, k ? 0 : 255, 0, k ? 255 : 0, 10);
+		}
+	}
+	glHint(GL_TEXTURE_COMPRESSION_HINT, GL_FASTEST);
+#endif
+	glDeleteTextures(n, t);
+}
+
 static void scene_updates(void) {
 	GLuint b, t;
 	vertex v[4];
@@ -1179,6 +1255,7 @@ int main(void) {
 	SCENE(framebuffer);
 	SCENE(half_float);
 	SCENE(uniforms);
+	SCENE(compressed);
 	SCENE(updates);
 	SCENE(copy);
 #ifdef GL_PROGRAM_PACKAGE_VGL

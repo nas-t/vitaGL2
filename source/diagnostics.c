@@ -84,7 +84,7 @@ static const vglCapability capabilities[] = {
 	{"ETC2 with alpha", EMULATED, "Decompressed by the CPU, or converted to DXT5 with glHint(GL_TEXTURE_COMPRESSION_HINT, GL_NICEST)"},
 	{"ATC", EMULATED, "Decompressed by the CPU, or converted to DXT with glHint(GL_TEXTURE_COMPRESSION_HINT, GL_NICEST)"},
 	{"anisotropic filtering", NO, NULL},
-	{"glCompressedTexSubImage2D", NO, NULL},
+	{"glCompressedTexSubImage2D", YES, "Not for cube maps in ETC1, ETC2 or ATC, which are stored decompressed"},
 	{"glGenerateMipmap", PARTIAL, "Only 2D textures that are not compressed. Waits if the texture was just rendered"},
 	{"glCopyTexSubImage2D", EMULATED, "Read back and uploaded again by the CPU"},
 	{"glBindSampler", EMULATED, "Written into the textures"},

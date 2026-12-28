@@ -780,6 +780,91 @@ void gpu_alloc_compressed_texture(int32_t mip_level, uint32_t w, uint32_t h, Sce
 	}
 }
 
+GLboolean gpu_write_compressed_blocks(texture *tex, int face, int level, uint32_t x, uint32_t y, uint32_t w, uint32_t h, const void *data, GLboolean uncompressed) {
+	const SceGxmTextureFormat format = vglGetTexFormat(&tex->gxm_tex);
+	uint32_t tex_w, tex_h;
+	vglGetTexSizes(&tex->gxm_tex, &tex_w, &tex_h);
+	const uint32_t aligned_w = nearest_po2(tex_w);
+	const uint32_t aligned_h = nearest_po2(tex_h);
+	const uint32_t face_size = gpu_get_compressed_mipchain_size(MAX(tex->mip_count, 1) - 1, aligned_w, aligned_h, format);
+
+	wait_for_transfers(); // The last upload may still be writing
+#ifdef HAVE_TEX_CACHE
+	restore_tex_cache(tex);
+#endif
+#ifndef TEXTURES_SPEEDHACK
+	// Copying the texture in a new mem location and dirtying old one
+	if (gpu_may_use(tex->last_frame)) {
+		const uint32_t size = face >= 0 ? face_size * 6 : face_size;
+		void *texture_data = gpu_alloc_mapped_for_gpu(size);
+		if (!texture_data) {
+			return GL_FALSE;
+		}
+		vgl_fast_memcpy(texture_data, tex->data, size);
+		gpu_free_texture_data(tex);
+		backend_texture_set_data(&tex->gxm_tex, texture_data);
+		tex->data = texture_data;
+		tex->last_frame = OBJ_NOT_USED;
+#ifdef HAVE_TEX_CACHE
+		mark_as_cacheable(tex)
+#endif
+	}
+#endif
+
+	uint8_t *dst = (uint8_t *)tex->data + face_size * MAX(face, 0) + gpu_get_compressed_mip_offset(level, aligned_w, aligned_h, format);
+	uint32_t block_w = 4, block_size = 8;
+	void (*write_block)(uint8_t *, uint8_t *, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) = SwizzleTexData64Bpp;
+	switch (format) {
+	case SCE_GXM_TEXTURE_FORMAT_PVRT2BPP_1BGR:
+	case SCE_GXM_TEXTURE_FORMAT_PVRT2BPP_ABGR:
+	case SCE_GXM_TEXTURE_FORMAT_PVRT4BPP_1BGR:
+	case SCE_GXM_TEXTURE_FORMAT_PVRT4BPP_ABGR:
+		// Always the whole level, and already in the order of the GPU
+		vgl_fast_memcpy(dst, data, gpu_get_compressed_mip_size(level, w, h, format));
+		return GL_TRUE;
+	case SCE_GXM_TEXTURE_FORMAT_UBC2_ABGR:
+	case SCE_GXM_TEXTURE_FORMAT_UBC3_ABGR:
+	case SCE_GXM_TEXTURE_FORMAT_UBC5_GR:
+		block_size = 16;
+		write_block = SwizzleTexData128Bpp;
+		break;
+	case SCE_GXM_TEXTURE_FORMAT_ETC1_1BGR:
+		write_block = SwizzleTexDataETC1;
+		break;
+	case SCE_GXM_TEXTURE_FORMAT_PVRTII2BPP_ABGR:
+		block_w = 8;
+		break;
+	default:
+		break;
+	}
+
+	// Square tiles as large as the shorter side, in which the bits of x and y alternate
+	const uint32_t blocks_w = ALIGNBLOCK(w, block_w);
+	const uint32_t blocks_h = ALIGNBLOCK(h, 4);
+	const uint32_t tile = MIN(ALIGNBLOCK(nearest_po2(MAX(tex_w >> level, 1)), block_w), ALIGNBLOCK(nearest_po2(MAX(tex_h >> level, 1)), 4));
+	uint8_t *src = (uint8_t *)data;
+	for (uint32_t i = 0; i < blocks_h; i++) {
+		for (uint32_t j = 0; j < blocks_w; j++) {
+			const uint32_t block_x = x / block_w + j;
+			const uint32_t block_y = y / 4 + i;
+			uint32_t offset = (block_x / tile + block_y / tile) * tile * tile;
+			for (uint32_t bit = 1; bit < tile; bit <<= 1) {
+				offset += (block_y & bit) * bit + (block_x & bit) * bit * 2;
+			}
+			if (uncompressed) {
+				uint8_t block[64], packed[16];
+				extract_block(src + (i * blocks_w * 4 + j) * 16, blocks_w * 4, block);
+				stb_compress_dxt_block(packed, block, block_size == 16, fast_texture_compression ? STB_DXT_NORMAL : STB_DXT_HIGHQUAL);
+				write_block(dst + offset * block_size, packed, 0, 0, 1, 1, 1, 1);
+			} else {
+				write_block(dst + offset * block_size, src, 0, 0, 1, 1, 1, 1);
+				src += block_size;
+			}
+		}
+	}
+	return GL_TRUE;
+}
+
 uint32_t gpu_get_mipchain_size(uint32_t w, uint32_t h, uint32_t bpp) {
 	w = nearest_po2(w);
 	h = nearest_po2(h);

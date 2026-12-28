@@ -8,12 +8,11 @@ State after the first step of vitaGL2. Everything here was found by reading the 
 | Function | Why |
 |---|---|
 | `glBlendColor` | sceGxm has no constant blend factor. It would have to become part of the fragment shader. |
-| `glCompressedTexSubImage2D` | Not written yet. |
 | `glSampleCoverage` | Not written yet, no known counterpart in sceGxm. |
 
 ## Added compared with vitaGL `0346b5f`
 
-`glDetachShader`, `glGetRenderbufferParameteriv`, `glGetShaderPrecisionFormat`, `glGetTexParameterfv`,
+`glCompressedTexSubImage2D` (and `glCompressedTextureSubImage2D`), `glDetachShader`, `glGetRenderbufferParameteriv`, `glGetShaderPrecisionFormat`, `glGetTexParameterfv`,
 `glGetTexParameteriv`, `glGetUniformfv`, `glGetUniformiv`, `glIsBuffer`, `glTexParameterfv`, `glValidateProgram`
 
 ## Changed behaviour
@@ -69,6 +68,8 @@ State after the first step of vitaGL2. Everything here was found by reading the 
 * If a vertex shader reads a texture that was just rendered, vitaGL2 does not wait for the rendering. Call `glFinish`
   in between.
 * `glTexImage2D` with level 0 discards the other levels, so level 0 must come first. Cube maps have no mipmaps.
+* `glCompressedTexSubImage2D` cannot change cube maps in ETC1, ETC2 or ATC (`GL_INVALID_OPERATION`), because they are stored
+  decompressed. PVRTC (version 1) only takes whole levels, as its extension says. ETC1 is allowed, more than its extension asks for.
 * `GL_PACK_ALIGNMENT` does not exist: `glReadPixels` always writes rows without padding.
 * `glValidateProgram` only repeats the result of the link.
 * Fixed function drawing makes its Cg shaders at run time and therefore needs `libshacccg.suprx`.

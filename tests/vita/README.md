@@ -1,11 +1,12 @@
 # Tests on a real Vita
 
-The same program is built with the original vitaGL (`0346b5f`) and with vitaGL2. It draws 16 scenes and checks 122
+The same program is built with the original vitaGL (`0346b5f`) and with vitaGL2. It draws 17 scenes and checks 127
 results against what OpenGL ES 2.0 defines, runs four stress tests and measures the speed. `run.py` then compares the
 pictures of both versions, and those of vitaGL2 with the ones in `expected`. All shaders are compiled on the PC.
 
-Two more scenes exist only in vitaGL2: `package`, 6 checks of [shader packages](../../docs/shader-package.md), and `lifetime`,
-10 checks that nothing is freed or read too early (see [architecture.md](../../docs/architecture.md)). All 16 are right.
+34 more checks exist only in vitaGL2: the scenes `package` (6, [shader packages](../../docs/shader-package.md)) and `lifetime` (10,
+nothing is freed or read too early, see [architecture.md](../../docs/architecture.md)), and in `compressed` 18 for
+`glCompressedTexSubImage2D`. All are right.
 
     python tests/vita/build.py
     python tests/vita/run.py original vitagl2
@@ -20,8 +21,8 @@ if a test hangs it. After an intended change of a picture, look at `build/vita/v
 
 | | original vitaGL | vitaGL2 |
 |---|---|---|
-| Wrong results of 122 | 11 | 0 |
-| Pictures | | 12 of 16 equal to the original; `formats`, `half_float`, `sampling` and `uniforms` are right only in vitaGL2 |
+| Wrong results of 127 | 14 | 0 |
+| Pictures | | 12 of 17 equal to the original; `compressed`, `formats`, `half_float`, `sampling` and `uniforms` are right only in vitaGL2 |
 | Stress: wrong pictures, errors, lost memory | none | none |
 
 What vitaGL2 does differently, and which of it can change the picture of existing ports: [gles2-gaps.md](../../docs/gles2-gaps.md).

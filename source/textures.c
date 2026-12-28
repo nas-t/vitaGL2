@@ -1344,12 +1344,16 @@ static inline __attribute__((always_inline)) void _glTexSubImage2D(texture *tex,
 	}
 }
 
-static void upload_mip_level(texture *tex, GLint level, GLsizei width, GLsizei height, GLenum format, GLenum type, const GLvoid *data) {
+static void upload_part(texture *tex, GLint level, GLint xoffset, GLint yoffset, GLsizei width, GLsizei height, GLenum format, GLenum type, const GLvoid *data) {
 #ifdef HAVE_UNPURE_TEXTURES
 	level += tex->mip_start; // _glTexSubImage2D subtracts it again
 #endif
 	wait_for_transfers(); // glGenerateMipmap may still be writing
-	_glTexSubImage2D(tex, GL_TEXTURE_2D, level, 0, 0, width, height, format, type, data);
+	_glTexSubImage2D(tex, GL_TEXTURE_2D, level, xoffset, yoffset, width, height, format, type, data);
+}
+
+static void upload_mip_level(texture *tex, GLint level, GLsizei width, GLsizei height, GLenum format, GLenum type, const GLvoid *data) {
+	upload_part(tex, level, 0, 0, width, height, format, type, data);
 }
 
 void _glCompressedTexImage2D(texture *tex, GLenum target, GLint level, GLenum internalFormat, GLsizei width, GLsizei height, GLint border, GLsizei imageSize, const void *data) {
@@ -1765,6 +1769,198 @@ void _glCompressedTexImage2D(texture *tex, GLenum target, GLint level, GLenum in
 	}
 }
 
+static void _glCompressedTexSubImage2D(texture *tex, GLenum target, GLint level, GLint xoffset, GLint yoffset, GLsizei width, GLsizei height, GLenum format, GLsizei imageSize, const void *data) {
+	const int face = target == GL_TEXTURE_2D ? -1 : (int)(target - GL_TEXTURE_CUBE_MAP_POSITIVE_X);
+	SceGxmTextureFormat native_format = 0; // How the GPU stores it
+	SceGxmTextureFormat decoded_format = 0; // How it is stored if the GPU can't read it
+	SceGxmTextureFormat packed_format = 0; // The same with glHint(GL_TEXTURE_COMPRESSION_HINT, GL_NICEST)
+	int block_w = 4, block_size = 8;
+	GLboolean whole_level_only = GL_FALSE;
+	ATITCDecodeFlag atc_flag = ATC_RGB;
+
+	if (target != GL_TEXTURE_2D && (face < 0 || face > 5)) {
+		SET_GL_ERROR_WITH_VALUE(GL_INVALID_ENUM, target)
+	}
+
+	switch (format) {
+	case GL_COMPRESSED_SRGB_S3TC_DXT1:
+	case GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT1:
+	case GL_COMPRESSED_RGB_S3TC_DXT1_EXT:
+	case GL_COMPRESSED_RGBA_S3TC_DXT1_EXT:
+		native_format = SCE_GXM_TEXTURE_FORMAT_UBC1_ABGR;
+		break;
+	case GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT3:
+	case GL_COMPRESSED_RGBA_S3TC_DXT3_EXT:
+		native_format = SCE_GXM_TEXTURE_FORMAT_UBC2_ABGR;
+		block_size = 16;
+		break;
+	case GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT5:
+	case GL_COMPRESSED_RGBA_S3TC_DXT5_EXT:
+		native_format = SCE_GXM_TEXTURE_FORMAT_UBC3_ABGR;
+		block_size = 16;
+		break;
+	case GL_COMPRESSED_RED_RGTC1:
+		native_format = SCE_GXM_TEXTURE_FORMAT_UBC4_R;
+		break;
+	case GL_COMPRESSED_RG_RGTC2:
+		native_format = SCE_GXM_TEXTURE_FORMAT_UBC5_GR;
+		block_size = 16;
+		break;
+	case GL_COMPRESSED_RGB_PVRTC_2BPPV1_IMG:
+		native_format = SCE_GXM_TEXTURE_FORMAT_PVRT2BPP_1BGR;
+		whole_level_only = GL_TRUE;
+		break;
+	case GL_COMPRESSED_RGBA_PVRTC_2BPPV1_IMG:
+		native_format = SCE_GXM_TEXTURE_FORMAT_PVRT2BPP_ABGR;
+		whole_level_only = GL_TRUE;
+		break;
+	case GL_COMPRESSED_RGB_PVRTC_4BPPV1_IMG:
+		native_format = SCE_GXM_TEXTURE_FORMAT_PVRT4BPP_1BGR;
+		whole_level_only = GL_TRUE;
+		break;
+	case GL_COMPRESSED_RGBA_PVRTC_4BPPV1_IMG:
+		native_format = SCE_GXM_TEXTURE_FORMAT_PVRT4BPP_ABGR;
+		whole_level_only = GL_TRUE;
+		break;
+	case GL_COMPRESSED_RGBA_PVRTC_2BPPV2_IMG:
+		native_format = SCE_GXM_TEXTURE_FORMAT_PVRTII2BPP_ABGR;
+		block_w = 8;
+		break;
+	case GL_COMPRESSED_RGBA_PVRTC_4BPPV2_IMG:
+		native_format = SCE_GXM_TEXTURE_FORMAT_PVRTII4BPP_ABGR;
+		break;
+	case GL_ETC1_RGB8_OES:
+#ifndef DISABLE_HW_ETC1
+		native_format = SCE_GXM_TEXTURE_FORMAT_ETC1_1BGR;
+#endif
+		decoded_format = SCE_GXM_TEXTURE_FORMAT_U8U8U8_BGR;
+		packed_format = SCE_GXM_TEXTURE_FORMAT_UBC1_ABGR;
+		break;
+	case GL_COMPRESSED_RGBA8_ETC2_EAC:
+		decoded_format = SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR;
+		packed_format = SCE_GXM_TEXTURE_FORMAT_UBC3_ABGR;
+		block_size = 16;
+		break;
+	case GL_ATC_RGB_AMD:
+		decoded_format = SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ARGB;
+		packed_format = SCE_GXM_TEXTURE_FORMAT_UBC1_ABGR;
+		break;
+	case GL_ATC_RGBA_EXPLICIT_ALPHA_AMD:
+	case GL_ATC_RGBA_INTERPOLATED_ALPHA_AMD:
+		decoded_format = SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ARGB;
+		packed_format = SCE_GXM_TEXTURE_FORMAT_UBC3_ABGR;
+		block_size = 16;
+		atc_flag = format == GL_ATC_RGBA_EXPLICIT_ALPHA_AMD ? ATC_EXPLICIT_ALPHA : ATC_INTERPOLATED_ALPHA;
+		break;
+	case GL_PALETTE4_RGB8_OES:
+	case GL_PALETTE4_RGBA8_OES:
+	case GL_PALETTE4_R5_G6_B5_OES:
+	case GL_PALETTE4_RGBA4_OES:
+	case GL_PALETTE4_RGB5_A1_OES:
+	case GL_PALETTE8_RGB8_OES:
+	case GL_PALETTE8_RGBA8_OES:
+	case GL_PALETTE8_R5_G6_B5_OES:
+	case GL_PALETTE8_RGBA4_OES:
+	case GL_PALETTE8_RGB5_A1_OES:
+		SET_GL_ERROR_WITH_VALUE(GL_INVALID_OPERATION, format)
+	default:
+		SET_GL_ERROR_WITH_VALUE(GL_INVALID_ENUM, format)
+	}
+
+#ifdef HAVE_UNPURE_TEXTURES
+	level -= tex->mip_start;
+#endif
+	if (tex->status != TEX_VALID) {
+		SET_GL_ERROR(GL_INVALID_OPERATION)
+	}
+	const SceGxmTextureFormat tex_format = vglGetTexFormat(&tex->gxm_tex);
+	const GLboolean native = native_format && tex_format == native_format;
+	const GLboolean decoded = decoded_format && tex_format == decoded_format && face < 0;
+	const GLboolean packed = packed_format && tex_format == packed_format && face < 0;
+#ifndef SKIP_ERROR_HANDLING
+	if (level < 0 || xoffset < 0 || yoffset < 0 || width < 0 || height < 0) {
+		SET_GL_ERROR(GL_INVALID_VALUE)
+	} else if (level >= MAX(tex->mip_count, 1) || !(native || decoded || packed)) {
+		SET_GL_ERROR(GL_INVALID_OPERATION)
+	}
+	uint32_t tex_w, tex_h;
+	vglGetTexSizes(&tex->gxm_tex, &tex_w, &tex_h);
+	const GLsizei level_w = MAX(tex_w >> level, 1);
+	const GLsizei level_h = MAX(tex_h >> level, 1);
+	if (width > level_w - xoffset || height > level_h - yoffset) {
+		SET_GL_ERROR(GL_INVALID_VALUE)
+	}
+	int size = ALIGNBLOCK(width, block_w) * ALIGNBLOCK(height, 4) * block_size;
+	if (whole_level_only) {
+		if (xoffset || yoffset || width != level_w || height != level_h) {
+			SET_GL_ERROR(GL_INVALID_OPERATION)
+		}
+		const GLboolean two_bits = format == GL_COMPRESSED_RGB_PVRTC_2BPPV1_IMG || format == GL_COMPRESSED_RGBA_PVRTC_2BPPV1_IMG;
+		size = MAX(width, two_bits ? 16 : 8) * MAX(height, 8) / (two_bits ? 4 : 2);
+	} else if (xoffset % block_w || yoffset % 4 || (width % block_w && xoffset + width != level_w) || (height % 4 && yoffset + height != level_h)) {
+		SET_GL_ERROR(GL_INVALID_OPERATION)
+	}
+	if (imageSize != size) {
+		SET_GL_ERROR_WITH_VALUE(GL_INVALID_VALUE, imageSize)
+	}
+#endif
+	if (!width || !height || !data) {
+		return;
+	}
+
+	if (native) {
+		if (!gpu_write_compressed_blocks(tex, face, level, xoffset, yoffset, width, height, data, GL_FALSE)) {
+			SET_GL_ERROR(GL_OUT_OF_MEMORY)
+		}
+		return;
+	}
+
+	// The decoders only know whole blocks
+	const int w = VGL_ALIGN(width, 4);
+	const int h = VGL_ALIGN(height, 4);
+	uint8_t *pixels = (uint8_t *)vglMalloc(w * h * 4);
+	if (!pixels) {
+		SET_GL_ERROR(GL_OUT_OF_MEMORY)
+	}
+	GLenum pixel_format = GL_RGBA;
+	uint32_t (*read_cb)(void *) = read_rgba8888;
+	uint32_t bpp = 4;
+	switch (format) {
+	case GL_ETC1_RGB8_OES:
+		etc1_decode_image((etc1_byte *)data, pixels, w, h, 3, w * 3);
+		pixel_format = GL_RGB;
+		read_cb = read_rgb888;
+		bpp = 3;
+		break;
+	case GL_COMPRESSED_RGBA8_ETC2_EAC:
+		eac_decode((uint8_t *)data, pixels, w, h, EAC_ETC2);
+		break;
+	default:
+		atitc_decode((uint8_t *)data, pixels, w, h, atc_flag);
+		pixel_format = GL_BGRA;
+		read_cb = read_bgra8888;
+		break;
+	}
+	if (decoded) {
+		const int row_len = unpack_row_len, alignment = unpack_alignment;
+		unpack_row_len = w;
+		unpack_alignment = 1;
+		upload_part(tex, level, xoffset, yoffset, width, height, pixel_format, GL_UNSIGNED_BYTE, pixels);
+		unpack_row_len = row_len;
+		unpack_alignment = alignment;
+	} else {
+		uint32_t *rgba = (uint32_t *)pixels;
+		for (int i = w * h - 1; i >= 0; i--) { // Backwards, because the pixels may grow
+			write_rgba8888_inlined(&rgba[i], read_cb(pixels + i * bpp));
+		}
+		if (!gpu_write_compressed_blocks(tex, face, level, xoffset, yoffset, width, height, pixels, GL_TRUE)) {
+			vgl_free(pixels);
+			SET_GL_ERROR(GL_OUT_OF_MEMORY)
+		}
+	}
+	vgl_free(pixels);
+}
+
 /*
  * ------------------------------
  * - IMPLEMENTATION STARTS HERE -
@@ -2132,6 +2328,24 @@ void glCompressedTextureImage2D(GLuint tex_id, GLint level, GLenum internalForma
 	
 	// FIXME: Cubemaps support
 	_glCompressedTexImage2D(tex, GL_TEXTURE_2D, level, internalFormat, width, height, border, imageSize, data);
+}
+
+void glCompressedTexSubImage2D(GLenum target, GLint level, GLint xoffset, GLint yoffset, GLsizei width, GLsizei height, GLenum format, GLsizei imageSize, const void *data) {
+	THREAD_SAFE()
+
+	// Setting some aliases to make code more readable
+	texture_unit *tex_unit = &texture_units[server_texture_unit];
+	int texture2d_idx;
+	resolve_tex_target(target, SET_GL_ERROR_WITH_VALUE(GL_INVALID_ENUM, target));
+
+	_glCompressedTexSubImage2D(&texture_slots[texture2d_idx], target, level, xoffset, yoffset, width, height, format, imageSize, data);
+}
+
+void glCompressedTextureSubImage2D(GLuint tex_id, GLint level, GLint xoffset, GLint yoffset, GLsizei width, GLsizei height, GLenum format, GLsizei imageSize, const void *data) {
+	THREAD_SAFE()
+
+	// FIXME: Cubemaps support
+	_glCompressedTexSubImage2D(&texture_slots[tex_id], GL_TEXTURE_2D, level, xoffset, yoffset, width, height, format, imageSize, data);
 }
 
 void glColorTable(GLenum target, GLenum internalformat, GLsizei width, GLenum format, GLenum type, const GLvoid *data) {

@@ -260,7 +260,7 @@ int sceClibSnprintf(char *to, unsigned size, const char *format, ...) {
 extern void (*__init_array_start[])(void), (*__init_array_end[])(void);
 void test_start(const char *name) {
 	for (void (**f)(void) = __init_array_start; f < __init_array_end; f++) (*f)();
-	static const test_case *const all[] = {test_cases, memory_cases, diagnostic_cases};
+	static const test_case *const all[] = {test_cases, memory_cases, diagnostic_cases, compressed_cases};
 	for (int i = 0; i < sizeof(all) / sizeof(*all); i++) {
 		for (const test_case *t = all[i]; t->name; t++) {
 			if (!name) {
