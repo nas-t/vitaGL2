@@ -1005,6 +1005,11 @@ void vglSwapBuffers(GLboolean has_commondialog) {
 		update_scissor_test_uniforms();
 		create_display_render_target();
 		init_display_color_surfaces(GL_TRUE);
+#ifndef DEPTH_STENCIL_HACK
+		vgl_free(gxm_depth_stencil_surface.depthData);
+		vgl_free(gxm_depth_stencil_surface.stencilData);
+#endif
+		init_display_depth_stencil_surfaces(); // sceGxm refuses to draw if they are smaller than the display
 		NEW_DISPLAY_WIDTH = 0;
 	}
 
