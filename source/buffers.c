@@ -500,6 +500,7 @@ inline void glNamedBufferData(GLuint buffer, GLsizei size, const void *data, GLe
 
 #ifndef SKIP_ERROR_HANDLING
 	if (!gpu_buf->ptr) {
+		gpu_buf->size = 0;
 		SET_GL_ERROR(GL_OUT_OF_MEMORY)
 	}
 #endif
@@ -558,10 +559,10 @@ inline void glNamedBufferSubData(GLuint buffer, GLintptr offset, GLsizeiptr size
 		uint8_t *ptr = gpu_buf->alloc_func(gpu_buf->size);
 #endif
 
-#ifdef LOG_ERRORS
+#ifndef SKIP_ERROR_HANDLING
 		if (!ptr) {
 			vgl_log("%s:%d glBufferSubData failed to alloc a buffer of %ld bytes. Buffer content won't be updated.\n", __FILE__, __LINE__, gpu_buf->size);
-			return;
+			SET_GL_ERROR(GL_OUT_OF_MEMORY)
 		}
 #endif
 
@@ -629,13 +630,19 @@ inline void *glMapNamedBuffer(GLuint buffer, GLenum access) {
 #endif
 
 #ifndef BUFFERS_SPEEDHACK
-	// Allocating a new buffer if the GPU may still be reading the old one and the mapped content can be discarded
-	if ((access & (GL_MAP_INVALIDATE_BUFFER_BIT)) && gpu_buf->last_frame != OBJ_NOT_USED && (vgl_framecount - gpu_buf->last_frame <= FRAME_PURGE_FREQ)) {
+	// Allocating a new buffer if the GPU may still be reading the old one and the application wants to write
+	if (access != GL_READ_ONLY && gpu_buf->last_frame != OBJ_NOT_USED && (vgl_framecount - gpu_buf->last_frame <= FRAME_PURGE_FREQ)) {
 #if defined(HAVE_SCRATCH_MEMORY) && !defined(DISABLE_CIRCULAR_POOL)
 		uint8_t *ptr = gpu_buf->scratch ? vgl_reserve_data_pool(gpu_buf->size) : gpu_buf->alloc_func(gpu_buf->size);
 #else
 		uint8_t *ptr = gpu_buf->alloc_func(gpu_buf->size);
 #endif
+#ifndef SKIP_ERROR_HANDLING
+		if (!ptr) {
+			SET_GL_ERROR_WITH_RET(GL_OUT_OF_MEMORY, NULL)
+		}
+#endif
+		vgl_memcpy(ptr, gpu_buf->ptr, gpu_buf->size);
 #if defined(HAVE_SCRATCH_MEMORY) && !defined(DISABLE_CIRCULAR_POOL)
 		if (!gpu_buf->scratch)
 #endif
@@ -680,14 +687,19 @@ inline void *glMapNamedBufferRange(GLuint buffer, GLintptr offset, GLsizeiptr le
 #endif
 
 #ifndef BUFFERS_SPEEDHACK
-	// Allocating a new buffer if the GPU may still be reading the old one and the mapped content can be discarded
-	if ((access & (GL_MAP_INVALIDATE_BUFFER_BIT | GL_MAP_INVALIDATE_RANGE_BIT)) && gpu_buf->last_frame != OBJ_NOT_USED && (vgl_framecount - gpu_buf->last_frame <= FRAME_PURGE_FREQ)) {
+	// Allocating a new buffer if the GPU may still be reading the old one and the application wants to write without taking care of that itself
+	if (((access & (GL_MAP_INVALIDATE_BUFFER_BIT | GL_MAP_INVALIDATE_RANGE_BIT)) || (access & (GL_MAP_WRITE_BIT | GL_MAP_UNSYNCHRONIZED_BIT)) == GL_MAP_WRITE_BIT) && gpu_buf->last_frame != OBJ_NOT_USED && (vgl_framecount - gpu_buf->last_frame <= FRAME_PURGE_FREQ)) {
 #if defined(HAVE_SCRATCH_MEMORY) && !defined(DISABLE_CIRCULAR_POOL)
 		uint8_t *ptr = gpu_buf->scratch ? vgl_reserve_data_pool(gpu_buf->size) : gpu_buf->alloc_func(gpu_buf->size);
 #else
 		uint8_t *ptr = gpu_buf->alloc_func(gpu_buf->size);
 #endif
-		// Only the mapped range is discarded with GL_MAP_INVALIDATE_RANGE_BIT
+#ifndef SKIP_ERROR_HANDLING
+		if (!ptr) {
+			SET_GL_ERROR_WITH_RET(GL_OUT_OF_MEMORY, NULL)
+		}
+#endif
+		// Everything outside of the mapped range has to stay, and without GL_MAP_INVALIDATE_RANGE_BIT that too
 		if (!(access & GL_MAP_INVALIDATE_BUFFER_BIT)) {
 			vgl_memcpy(ptr, gpu_buf->ptr, gpu_buf->size);
 		}
@@ -732,8 +744,7 @@ inline GLboolean glUnmapNamedBuffer(GLuint buffer) {
 	}
 #endif
 
-	gpu_buf->last_frame = OBJ_NOT_USED;
-	gpu_buf->mapped = GL_FALSE;
+	gpu_buf->mapped = GL_FALSE; // The GPU may still read what was drawn before, so last_frame stays
 	return GL_TRUE;
 }
 
