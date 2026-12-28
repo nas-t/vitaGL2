@@ -36,5 +36,11 @@ maps, derivatives. All shaders are compiled on the PC with vita-shaderc, so `lib
 
 > Copyright 2011 Evan Wallace. Released under the MIT license.
 
-The tile texture is from [zooboing on Flickr](http://www.flickr.com/photos/zooboing/3682834083/). Its licence has not been
-checked yet; do that before publishing the picture.
+`textures/tiles.jpg`: [078 - Bathroom Tile Texture](https://www.flickr.com/photos/zooboing/3682834083/) by Patrick Hoesly
+(zooboing), [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/), taken unchanged from WebGL Water (checked on
+2026-12-28). It may be shared and changed as long as the author and the licence are named.
+
+`textures/x*.jpg`, `y*.jpg`, `z*.jpg` (the sky): from the repository of WebGL Water, which names neither author nor licence
+for them. The MIT notice is only in the source files. **Replace them or ask Evan Wallace before publishing the demo.**
+
+`LICENSES.txt` has the notices that must go with the app; the build puts it into the package.

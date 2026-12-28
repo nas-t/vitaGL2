@@ -37,6 +37,7 @@ run(vita / "vita-elf-create", OUT / "water.elf", OUT / "water.velf")
 run(vita / "vita-make-fself", OUT / "water.velf", OUT / "eboot.bin")
 run(vita / "vita-mksfoex", "-s", "TITLE_ID=VGL2WATER", "vitaGL2 Water", OUT / "param.sfo")
 files = [(f, f"shaders/{f.name}") for f in sorted((OUT / "shaders").glob("*.gxp"))]
+files.append((HERE / "LICENSES.txt", "LICENSES.txt"))
 files += [(f, f"textures/{f.name}") for f in sorted((HERE / "textures").glob("*.jpg"))]
 run(vita / "vita-pack-vpk", "-s", OUT / "param.sfo", "-b", OUT / "eboot.bin", *(x for f, to in files for x in ("-a", f"{f}={to}")), OUT / "webgl_water.vpk")
 print(OUT / "webgl_water.vpk", (OUT / "webgl_water.vpk").stat().st_size)
