@@ -553,6 +553,28 @@ static inline __attribute__((always_inline)) int gpu_get_compressed_mip_offset(i
 	return gpu_get_compressed_mipchain_size(level - 1, width, height, format);
 }
 
+// Lets the GPU bring blocks into its order. Returns GL_FALSE if it can't
+static GLboolean transfer_blocks(void *dst, const void *data, uint32_t blocks_w, uint32_t blocks_h, uint32_t block_size) {
+	if (!blocks_w || !blocks_h) { // Levels smaller than a block
+		return GL_FALSE;
+	}
+#ifdef TEXTURE_UPLOADS_SPEEDHACK
+	const void *src = data;
+#else
+	const uint32_t size = blocks_w * blocks_h * block_size;
+	void *src = gpu_alloc_mapped_temp(size + 16);
+	if (!src) {
+		return GL_FALSE;
+	}
+	src = (void *)VGL_ALIGN((uintptr_t)src, 16); // The transfer refuses blocks that are not aligned to their size
+	vgl_fast_memcpy(src, data, size);
+#endif
+	const SceGxmTransferFormat format = block_size == 16 ? SCE_GXM_TRANSFER_FORMAT_RAW128 : SCE_GXM_TRANSFER_FORMAT_RAW64;
+	return backend_transfer_copy(blocks_w, blocks_h, 0, 0, SCE_GXM_TRANSFER_COLORKEY_NONE,
+		format, SCE_GXM_TRANSFER_LINEAR, src, 0, 0, blocks_w * block_size,
+		format, SCE_GXM_TRANSFER_SWIZZLED, dst, 0, 0, blocks_w * block_size, NULL, 0, NULL) >= 0;
+}
+
 void gpu_alloc_compressed_cube_texture(uint32_t w, uint32_t h, SceGxmTextureFormat format, uint32_t image_size, const void *data, texture *tex, uint8_t src_bpp, GLboolean uncompressed, int index) {
 	// If there's already a texture in passed texture object we first dealloc it
 	if (tex->status == TEX_VALID && tex->faces_counter >= 6) {
@@ -602,17 +624,7 @@ void gpu_alloc_compressed_cube_texture(uint32_t w, uint32_t h, SceGxmTextureForm
 				case SCE_GXM_TEXTURE_FORMAT_UBC2_ABGR:
 				case SCE_GXM_TEXTURE_FORMAT_UBC3_ABGR:
 				case SCE_GXM_TEXTURE_FORMAT_UBC5_GR:
-					if (aligned_width == w && aligned_height == h && h <= 2048 && w <= 2048) {
-#ifdef TEXTURE_UPLOADS_SPEEDHACK
-						void *mapped_src = data;
-#else
-						void *mapped_src = gpu_alloc_mapped_temp(image_size);
-						vgl_fast_memcpy(mapped_src, data, image_size);
-#endif
-						backend_transfer_copy(w / 4, h / 4, 0, 0, SCE_GXM_TRANSFER_COLORKEY_NONE,
-							SCE_GXM_TRANSFER_FORMAT_RAW128, SCE_GXM_TRANSFER_LINEAR, mapped_src, 0, 0, w * 4,
-							SCE_GXM_TRANSFER_FORMAT_RAW128, SCE_GXM_TRANSFER_SWIZZLED, mip_data, 0, 0, w * 4, NULL, 0, NULL);
-					} else {
+					if (!(aligned_width == w && aligned_height == h && h <= 2048 && w <= 2048 && transfer_blocks(mip_data, data, w / 4, h / 4, 16))) {
 						SwizzleTexData128Bpp((uint8_t *)mip_data, (uint8_t *)data, 0, 0, ALIGNBLOCK(w, 4), ALIGNBLOCK(h, 4), ALIGNBLOCK(w, 4), ALIGNBLOCK(MIN(aligned_width, aligned_height), 4));
 					}
 					break;
@@ -620,32 +632,12 @@ void gpu_alloc_compressed_cube_texture(uint32_t w, uint32_t h, SceGxmTextureForm
 					SwizzleTexDataETC1((uint8_t *)mip_data, (uint8_t *)data, 0, 0, ALIGNBLOCK(w, 4), ALIGNBLOCK(h, 4), ALIGNBLOCK(w, 4), ALIGNBLOCK(MIN(aligned_width, aligned_height), 4));
 					break;
 				case SCE_GXM_TEXTURE_FORMAT_PVRTII2BPP_ABGR:
-					if (aligned_width == w && aligned_height == h && h <= 2048) {
-#ifdef TEXTURE_UPLOADS_SPEEDHACK
-						void *mapped_src = data;
-#else
-						void *mapped_src = gpu_alloc_mapped_temp(image_size);
-						vgl_fast_memcpy(mapped_src, data, image_size);
-#endif
-						backend_transfer_copy(w / 8, h / 4, 0, 0, SCE_GXM_TRANSFER_COLORKEY_NONE,
-							SCE_GXM_TRANSFER_FORMAT_RAW64, SCE_GXM_TRANSFER_LINEAR, mapped_src, 0, 0, w,
-							SCE_GXM_TRANSFER_FORMAT_RAW64, SCE_GXM_TRANSFER_SWIZZLED, mip_data, 0, 0, w, NULL, 0, NULL);
-					} else {
+					if (!(aligned_width == w && aligned_height == h && h <= 2048 && transfer_blocks(mip_data, data, w / 8, h / 4, 8))) {
 						SwizzleTexData64Bpp((uint8_t *)mip_data, (uint8_t *)data, 0, 0, ALIGNBLOCK(w, 8), ALIGNBLOCK(h, 4), ALIGNBLOCK(w, 8), MIN(ALIGNBLOCK(aligned_width, 8), ALIGNBLOCK(aligned_height, 4)));
 					}
 					break;
 				default:
-					if (aligned_width == w && aligned_height == h && h <= 2048) {
-#ifdef TEXTURE_UPLOADS_SPEEDHACK
-						void *mapped_src = data;
-#else
-						void *mapped_src = gpu_alloc_mapped_temp(image_size);
-						vgl_fast_memcpy(mapped_src, data, image_size);
-#endif
-						backend_transfer_copy(w / 4, h / 4, 0, 0, SCE_GXM_TRANSFER_COLORKEY_NONE,
-							SCE_GXM_TRANSFER_FORMAT_RAW64, SCE_GXM_TRANSFER_LINEAR, mapped_src, 0, 0, w * 2,
-							SCE_GXM_TRANSFER_FORMAT_RAW64, SCE_GXM_TRANSFER_SWIZZLED, mip_data, 0, 0, w * 2, NULL, 0, NULL);
-					} else {
+					if (!(aligned_width == w && aligned_height == h && h <= 2048 && transfer_blocks(mip_data, data, w / 4, h / 4, 8))) {
 						SwizzleTexData64Bpp((uint8_t *)mip_data, (uint8_t *)data, 0, 0, ALIGNBLOCK(w, 4), ALIGNBLOCK(h, 4), ALIGNBLOCK(w, 4), ALIGNBLOCK(MIN(aligned_width, aligned_height), 4));
 					}
 					break;
@@ -710,6 +702,7 @@ void gpu_alloc_compressed_texture(int32_t mip_level, uint32_t w, uint32_t h, Sce
 		if (mip_count >= mip_level) {
 			texture_data = tex->data;
 		} else {
+			wait_for_transfers(); // The previous level may still be on its way into the memory that moves now
 			texture_data = vgl_realloc(tex->data, tex_size);
 			if (!texture_data) {
 				// Reallocation in the same mspace failed, try manually.
@@ -749,17 +742,7 @@ void gpu_alloc_compressed_texture(int32_t mip_level, uint32_t w, uint32_t h, Sce
 				case SCE_GXM_TEXTURE_FORMAT_UBC2_ABGR:
 				case SCE_GXM_TEXTURE_FORMAT_UBC3_ABGR:
 				case SCE_GXM_TEXTURE_FORMAT_UBC5_GR:
-					if (aligned_width == w && aligned_height == h && h <= 2048 && w <= 2048) {
-#ifdef TEXTURE_UPLOADS_SPEEDHACK
-						void *mapped_src = data;
-#else
-						void *mapped_src = gpu_alloc_mapped_temp(image_size);
-						vgl_fast_memcpy(mapped_src, data, image_size);
-#endif
-						backend_transfer_copy(w / 4, h / 4, 0, 0, SCE_GXM_TRANSFER_COLORKEY_NONE,
-							SCE_GXM_TRANSFER_FORMAT_RAW128, SCE_GXM_TRANSFER_LINEAR, mapped_src, 0, 0, w * 4,
-							SCE_GXM_TRANSFER_FORMAT_RAW128, SCE_GXM_TRANSFER_SWIZZLED, mip_data, 0, 0, w * 4, NULL, 0, NULL);
-					} else {
+					if (!(aligned_width == w && aligned_height == h && h <= 2048 && w <= 2048 && transfer_blocks(mip_data, data, w / 4, h / 4, 16))) {
 						SwizzleTexData128Bpp((uint8_t *)mip_data, (uint8_t *)data, 0, 0, ALIGNBLOCK(w, 4), ALIGNBLOCK(h, 4), ALIGNBLOCK(w, 4), ALIGNBLOCK(MIN(aligned_width, aligned_height), 4));
 					}
 					break;
@@ -767,32 +750,12 @@ void gpu_alloc_compressed_texture(int32_t mip_level, uint32_t w, uint32_t h, Sce
 					SwizzleTexDataETC1((uint8_t *)mip_data, (uint8_t *)data, 0, 0, ALIGNBLOCK(w, 4), ALIGNBLOCK(h, 4), ALIGNBLOCK(w, 4), ALIGNBLOCK(MIN(aligned_width, aligned_height), 4));
 					break;
 				case SCE_GXM_TEXTURE_FORMAT_PVRTII2BPP_ABGR:
-					if (aligned_width == w && aligned_height == h && h <= 2048) {
-#ifdef TEXTURE_UPLOADS_SPEEDHACK
-						void *mapped_src = data;
-#else
-						void *mapped_src = gpu_alloc_mapped_temp(image_size);
-						vgl_fast_memcpy(mapped_src, data, image_size);
-#endif
-						backend_transfer_copy(w / 8, h / 4, 0, 0, SCE_GXM_TRANSFER_COLORKEY_NONE,
-							SCE_GXM_TRANSFER_FORMAT_RAW64, SCE_GXM_TRANSFER_LINEAR, mapped_src, 0, 0, w,
-							SCE_GXM_TRANSFER_FORMAT_RAW64, SCE_GXM_TRANSFER_SWIZZLED, mip_data, 0, 0, w, NULL, 0, NULL);
-					} else {
+					if (!(aligned_width == w && aligned_height == h && h <= 2048 && transfer_blocks(mip_data, data, w / 8, h / 4, 8))) {
 						SwizzleTexData64Bpp((uint8_t *)mip_data, (uint8_t *)data, 0, 0, ALIGNBLOCK(w, 8), ALIGNBLOCK(h, 4), ALIGNBLOCK(w, 8), MIN(ALIGNBLOCK(aligned_width, 8), ALIGNBLOCK(aligned_height, 4)));
 					}
 					break;
 				default:
-					if (aligned_width == w && aligned_height == h && h <= 2048) {
-#ifdef TEXTURE_UPLOADS_SPEEDHACK
-						void *mapped_src = data;
-#else
-						void *mapped_src = gpu_alloc_mapped_temp(image_size);
-						vgl_fast_memcpy(mapped_src, data, image_size);
-#endif
-						backend_transfer_copy(w / 4, h / 4, 0, 0, SCE_GXM_TRANSFER_COLORKEY_NONE,
-							SCE_GXM_TRANSFER_FORMAT_RAW64, SCE_GXM_TRANSFER_LINEAR, mapped_src, 0, 0, w * 2,
-							SCE_GXM_TRANSFER_FORMAT_RAW64, SCE_GXM_TRANSFER_SWIZZLED, mip_data, 0, 0, w * 2, NULL, 0, NULL);
-					} else {
+					if (!(aligned_width == w && aligned_height == h && h <= 2048 && transfer_blocks(mip_data, data, w / 4, h / 4, 8))) {
 						SwizzleTexData64Bpp((uint8_t *)mip_data, (uint8_t *)data, 0, 0, ALIGNBLOCK(w, 4), ALIGNBLOCK(h, 4), ALIGNBLOCK(w, 4), MIN(ALIGNBLOCK(aligned_width, 4), ALIGNBLOCK(aligned_height, 4)));
 					}
 					break;

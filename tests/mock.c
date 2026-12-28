@@ -169,7 +169,20 @@ void sceGxmFinish(SceGxmContext *c) { event('F'); }
 int sceGxmDisplayQueueAddEntry(SceGxmSyncObject *o, SceGxmSyncObject *n, const void *data) { event('S'); return 0; }
 int sceGxmDisplayQueueFinish(void) { event('Q'); return 0; }
 int sceGxmTransferFinish(void) { event('t'); return 0; }
-int sceGxmTransferCopy(uint32_t w, uint32_t h, uint32_t key, uint32_t mask, SceGxmTransferColorKeyMode mode, SceGxmTransferFormat sf, SceGxmTransferType st, const void *s, uint32_t sx, uint32_t sy, int32_t ss, SceGxmTransferFormat df, SceGxmTransferType dt, void *d, uint32_t dx, uint32_t dy, int32_t ds, SceGxmSyncObject *o, uint32_t flags, const SceGxmNotification *n) { event('C'); return 0; }
+int sceGxmTransferCopy(uint32_t w, uint32_t h, uint32_t key, uint32_t mask, SceGxmTransferColorKeyMode mode, SceGxmTransferFormat sf, SceGxmTransferType st, const void *s, uint32_t sx, uint32_t sy, int32_t ss, SceGxmTransferFormat df, SceGxmTransferType dt, void *d, uint32_t dx, uint32_t dy, int32_t ds, SceGxmSyncObject *o, uint32_t flags, const SceGxmNotification *n) {
+	event('C');
+	int size = sf == SCE_GXM_TRANSFER_FORMAT_RAW64 ? 8 : sf == SCE_GXM_TRANSFER_FORMAT_RAW128 ? 16 : 0;
+	if (size && (((uintptr_t)s | (uintptr_t)d) & (size - 1))) return SCE_GXM_ERROR_INVALID_ALIGNMENT; /* as on the Vita */
+	if (size && sf == df && st == SCE_GXM_TRANSFER_LINEAR && dt == SCE_GXM_TRANSFER_SWIZZLED) {
+		uint32_t tile = w < h ? w : h;
+		for (uint32_t y = 0; y < h; y++) for (uint32_t x = 0; x < w; x++) {
+			uint32_t to = (x / tile + y / tile) * tile * tile;
+			for (uint32_t bit = 1; bit < tile; bit *= 2) to += (y & bit ? bit * bit : 0) + (x & bit ? 2 * bit * bit : 0);
+			memcpy((char *)d + to * size, (const char *)s + y * ss + x * size, size);
+		}
+	}
+	return 0;
+}
 int sceGxmTransferDownscale(SceGxmTransferFormat sf, const void *s, unsigned int sx, unsigned int sy, unsigned int sw, unsigned int sh, int ss, SceGxmTransferFormat df, void *d, unsigned int dx, unsigned int dy, int ds, SceGxmSyncObject *o, unsigned int flags, const SceGxmNotification *n) { event('D'); return 0; }
 int sceGxmColorSurfaceInit(SceGxmColorSurface *s, SceGxmColorFormat f, SceGxmColorSurfaceType t, SceGxmColorSurfaceScaleMode m, SceGxmOutputRegisterSize r, unsigned int w, unsigned int h, unsigned int stride, void *data) { *(void **)s = data; return 0; }
 void *sceGxmColorSurfaceGetData(const SceGxmColorSurface *s) { return *(void **)s; }

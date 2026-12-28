@@ -54,6 +54,9 @@ State after the first step of vitaGL2. Everything here was found by reading the 
   freed 4 frames later.
 * `glEndQuery` without a query gives `GL_INVALID_OPERATION` instead of a crash, and a loop that waits for
   `GL_QUERY_RESULT_AVAILABLE` ends.
+* DXT3, DXT5 and RGTC2 textures whose sides are powers of two arrive in the GPU's memory. In vitaGL the transfer refused most of
+  them without an error, because the data was not aligned to 16 bytes, and the texture showed old memory. The same happened to
+  levels smaller than a block, and sometimes to the level before the last one of any compressed texture.
 * `vglSetDisplayBufferCount` ignores numbers the library has no room for.
 
 ## Known differences from the specification
