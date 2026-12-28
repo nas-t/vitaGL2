@@ -66,7 +66,7 @@ static const vglCapability capabilities[] = {
 #ifdef HAVE_ACCURATE_MSAA
 	{"glFramebufferTexture2DMultisample", YES, NULL},
 #else
-	{"glFramebufferTexture2DMultisample", PARTIAL, "Does nothing without HAVE_ACCURATE_MSAA=1"},
+	{"glFramebufferTexture2DMultisample", NO, "Does nothing without HAVE_ACCURATE_MSAA=1"},
 #endif
 	{"glBeginQuery", YES, NULL},
 	// Textures

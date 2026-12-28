@@ -22,8 +22,8 @@ static void capabilities(void) {
 		CHECK(c[i].support == VGL_NATIVE || c[i].support == VGL_UNSUPPORTED || c[i].note); /* the limits are explained */
 		if (!strncmp(c[i].name, "gl", 2)) { /* a function: there, or honestly not */
 			int there = vglGetProcAddress(c[i].name) != NULL;
-			if (there != (c[i].support != VGL_UNSUPPORTED)) sceClibPrintf("  %s\n", c[i].name);
-			CHECK(there == (c[i].support != VGL_UNSUPPORTED));
+			if (c[i].support != VGL_UNSUPPORTED ? !there : there && !c[i].note) sceClibPrintf("  %s\n", c[i].name);
+			CHECK(c[i].support != VGL_UNSUPPORTED ? there : !there || c[i].note); /* one that does nothing says so */
 		}
 	}
 	CHECK(!vglGetCapability("glNothing"));

@@ -19,6 +19,7 @@
 #include <vitaGL.h>
 
 #define FOLDER "ux0:data/vgl2test"
+__attribute__((used)) static const char padding[PADDING + 1] = "";  // See build.py
 #define WIDTH 480
 #define HEIGHT 272
 #define CELL_W 40

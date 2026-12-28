@@ -28,7 +28,7 @@ ScePower_stub SceShaccCgExt taihen_stub SceShaccCg_stub SceKernelDmacMgr_stub"""
 def run(*line):
     r = subprocess.run([str(x) for x in line], env=build.environment(OUT), capture_output=True, text=True, errors="replace")
     if r.returncode:
-        sys.exit(r.stdout + r.stderr)
+        sys.exit("%s%s%s failed (%#x)" % (r.stdout, r.stderr, Path(line[0]).name, r.returncode))
 
 
 def shaders(out):
@@ -49,13 +49,20 @@ def shaders(out):
 
 def app(name, root, files):
     out = OUT / name
+    (OUT / f"{name}.vpk").unlink(missing_ok=True)  # so that nobody tests an old one
     build.ROOT = root
     if build.build([], out=out / "lib")[1]:
         sys.exit(1)
     bin = Path(build.tool("gcc")).parent
-    run(build.tool("gcc"), "-O2", "-std=gnu11", "-Wall", "-Wl,-q", "-I" + str(root / "source"), HERE / "main.c", "-L" + str(out / "lib"),
-        *("-l" + x for x in LIBS), "-o", out / "test.elf")
-    run(bin / "vita-elf-create", out / "test.elf", out / "test.velf")
+    for padding in (0, 8192):
+        run(build.tool("gcc"), "-O2", "-std=gnu11", "-Wall", "-Wl,-q", "-DPADDING=%d" % padding, "-I" + str(root / "source"), HERE / "main.c",
+            "-L" + str(out / "lib"), *("-l" + x for x in LIBS), "-o", out / "test.elf")
+        # vita-elf-create crashes if the code ends less than about 4 KB before a multiple of 64 KB
+        if not padding and subprocess.run([str(bin / "vita-elf-create"), str(out / "test.elf"), str(out / "test.velf")], env=build.environment(OUT),
+                                          capture_output=True).returncode == 0:
+            break
+    else:
+        run(bin / "vita-elf-create", out / "test.elf", out / "test.velf")
     run(bin / "vita-make-fself", out / "test.velf", out / "eboot.bin")
     run(bin / "vita-mksfoex", "-s", "TITLE_ID=VGL2TESTS", "vitaGL2 Tests", out / "param.sfo")
     run(bin / "vita-pack-vpk", "-s", out / "param.sfo", "-b", out / "eboot.bin", *(x for f in files for x in ("-a", f"{f}=shaders/{f.name}")), OUT / f"{name}.vpk")

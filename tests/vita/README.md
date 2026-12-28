@@ -26,20 +26,21 @@ if a test hangs it. After an intended change of a picture, look at `build/vita/v
 
 What vitaGL2 does differently, and which of it can change the picture of existing ports: [gles2-gaps.md](../../docs/gles2-gaps.md).
 
-Speed in microseconds per frame at 480 x 272, CPU 444 MHz, GPU 222 MHz, median of 60 frames, middle one of three starts.
+Speed in microseconds per frame at 480 x 272, CPU 444 MHz, GPU 222 MHz, median of 60 frames, middle one of
+three starts of vitaGL2, mean of two starts of the original.
 "CPU" is the time until all calls have returned, "all" until the GPU has finished.
 
 | Test | original CPU | vitaGL2 CPU | original all | vitaGL2 all |
 |---|---|---|---|---|
-| 1000 small draws | 2993 | 2955 | 4549 | 4512 |
-| 1000 draws with a new matrix | 3290 | 3281 | 5276 | 5268 |
-| 1000 texture, blend and viewport changes | 5268 | 5396 | 7971 | 8093 |
-| One draw with 40000 triangles | 66 | 50 | 3036 | 3031 |
-| 30 blended layers | 151 | 135 | 5965 | 5959 |
-| Long pixel shader, 4 layers | 74 | 58 | 2265 | 2256 |
-| 20 framebuffer changes | 7786 | 7767 | 10965 | 10959 |
-| 200 buffer updates | 18060 | 18113 | 19079 | 19127 |
-| 8 texture uploads of 256 KB | 7334 | 7257 | 8155 | 8072 |
+| 1000 small draws | 2991 | 2953 | 4549 | 4515 |
+| 1000 draws with a new matrix | 3277 | 3259 | 5276 | 5232 |
+| 1000 texture, blend and viewport changes | 5220 | 5083 | 7918 | 7793 |
+| One draw with 40000 triangles | 66 | 49 | 3044 | 3042 |
+| 30 blended layers | 145 | 134 | 5968 | 5966 |
+| Long pixel shader, 4 layers | 66 | 57 | 2262 | 2258 |
+| 20 framebuffer changes | 7811 | 7787 | 10974 | 10962 |
+| 200 buffer updates | 18021 | 17973 | 19045 | 18998 |
+| 8 texture uploads of 256 KB | 7356 | 7381 | 8191 | 8216 |
 
 Differences below about 10 percent of CPU time say nothing: where the linker puts the code changes the result that much. 2200
 or 4400 bytes that never run, added to the same library, moved "small draws" from 2955 to 2750 or 2940 and "a new matrix" from

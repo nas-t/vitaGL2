@@ -18,7 +18,7 @@ note:
 | `VGL_NATIVE` | The GPU does it |
 | `VGL_EMULATED` | Right result, but with additional work of the CPU or the GPU |
 | `VGL_PARTIAL` | Works within the limits in the note |
-| `VGL_UNSUPPORTED` | Missing |
+| `VGL_UNSUPPORTED` | Missing, or without any effect |
 
 The table in `source/diagnostics.c` is written by hand and follows the flags the library was built with. A test compares every
 function in it with `vglGetProcAddress`. Names the table does not know return `NULL`; that says nothing about the function.
