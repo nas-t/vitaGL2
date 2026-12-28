@@ -277,6 +277,15 @@ static SceGxmVertexStream legacy_nt_vertex_stream_zero_lights_config[] = {
 
 static uint32_t ffp_vertex_attrib_offsets[FFP_VERTEX_ATTRIBS_NUM] = {0, 0, 0, 0, 0, 0, 0, 0};
 static uint32_t ffp_vertex_attrib_vbo[FFP_VERTEX_ATTRIBS_NUM] = {0, 0, 0, 0, 0, 0, 0, 0};
+
+void forget_ffp_buffer(uint32_t buffer) {
+	for (int i = 0; i < FFP_VERTEX_ATTRIBS_NUM; i++) {
+		if (ffp_vertex_attrib_vbo[i] == buffer) {
+			ffp_vertex_attrib_vbo[i] = 0;
+		}
+	}
+}
+
 static GLenum ffp_mode;
 uint16_t ffp_vertex_attrib_state = 0;
 uint8_t ffp_vertex_attrib_fixed_mask = 0;

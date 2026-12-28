@@ -683,6 +683,8 @@ typedef enum {
 } texenv_op_mode;
 #endif
 
+#define VBO_MAGIC 0x4F425656 // Tells buffer objects from freed memory
+
 // VBO struct
 typedef struct {
 	void *ptr;
@@ -695,6 +697,9 @@ typedef struct {
 	GLboolean mapped;
 	void *prev; // Chain of all buffer objects, needed by glIsBuffer
 	void *next;
+	uint32_t magic; // VBO_MAGIC until the object is freed
+	int32_t refs; // Number of places in vertex array objects that use the buffer
+	GLboolean deleted; // Deleted by the application, but still in use by vertex array objects
 } vbo;
 
 // VAO struct
@@ -1302,6 +1307,9 @@ void adjust_color_material_state(); // Updates internal settings for GL_COLOR_MA
 
 /* buffers.c */
 void reset_vao(vao *v); // Reset vao state
+void set_vao_buffer(uint32_t *place, uint32_t buffer); // Makes a place of a vao point to a buffer
+void forget_uniform_buffer(uint32_t buffer); // Removes a deleted buffer from the uniform buffer bindings
+void forget_ffp_buffer(uint32_t buffer); // Removes a deleted buffer from the fixed function arrays
 void reset_queries(); // Reset occlusion queries state
 
 /* display_lists.c */

@@ -95,6 +95,42 @@ void reset_queries() {
 	}
 }
 
+// Frees a buffer object nobody uses anymore
+static void free_vbo(vbo *gpu_buf) {
+#if defined(HAVE_SCRATCH_MEMORY) && !defined(DISABLE_CIRCULAR_POOL)
+	if (gpu_buf->ptr && !gpu_buf->scratch) {
+#else
+	if (gpu_buf->ptr) {
+#endif
+		if (gpu_buf->last_frame != OBJ_NOT_USED && (vgl_framecount - gpu_buf->last_frame <= FRAME_PURGE_FREQ)) {
+			mark_as_dirty(gpu_buf->ptr);
+		} else {
+			vgl_free(gpu_buf->ptr);
+		}
+	}
+	// Setting back to NULL just to prevent double free crashes
+	gpu_buf->ptr = NULL;
+	gpu_buf->magic = 0;
+	vgl_free(gpu_buf);
+}
+
+void set_vao_buffer(uint32_t *place, uint32_t buffer) {
+	vbo *old_buf = (vbo *)*place;
+	vbo *new_buf = (vbo *)buffer;
+	if (old_buf == new_buf) {
+		return;
+	}
+	*place = buffer;
+
+	// Names are addresses, and an application may still bind one it has deleted: those are not counted
+	if (new_buf && new_buf->magic == VBO_MAGIC) {
+		new_buf->refs++;
+	}
+	if (old_buf && old_buf->magic == VBO_MAGIC && old_buf->refs > 0 && --old_buf->refs == 0 && old_buf->deleted) {
+		free_vbo(old_buf);
+	}
+}
+
 /*
  * ------------------------------
  * - IMPLEMENTATION STARTS HERE -
@@ -317,6 +353,10 @@ void glDeleteVertexArrays(GLsizei n, const GLuint *gl_arrays) {
 	for (int j = 0; j < n; j++) {
 		if (gl_arrays[j]) {
 			vao *gpu_buf = (vao *)gl_arrays[j];
+			set_vao_buffer(&gpu_buf->index_array_unit, 0);
+			for (int i = 0; i < VERTEX_ATTRIBS_NUM; i++) {
+				set_vao_buffer(&gpu_buf->vertex_attrib_vbo[i], 0);
+			}
 			if (cur_vao == gpu_buf) {
 				cur_vao = &default_vao;
 			}
@@ -326,7 +366,7 @@ void glDeleteVertexArrays(GLsizei n, const GLuint *gl_arrays) {
 	}
 }
 
-static vbo *vbo_list = NULL; // All existing buffer objects
+static vbo *vbo_list = NULL; // All buffer objects that are not deleted
 
 GLboolean glIsBuffer(GLuint buffer) {
 	for (vbo *b = vbo_list; b; b = (vbo *)b->next) {
@@ -356,6 +396,12 @@ inline __attribute__((always_inline)) void glGenBuffers(GLsizei n, GLuint *res) 
 		gpu_buf->size = 0;
 		gpu_buf->last_frame = OBJ_NOT_USED;
 		gpu_buf->mapped = GL_FALSE;
+#if defined(HAVE_SCRATCH_MEMORY) && !defined(DISABLE_CIRCULAR_POOL)
+		gpu_buf->scratch = GL_FALSE;
+#endif
+		gpu_buf->magic = VBO_MAGIC;
+		gpu_buf->refs = 0;
+		gpu_buf->deleted = GL_FALSE;
 		gpu_buf->prev = NULL;
 		gpu_buf->next = vbo_list;
 		if (vbo_list) {
@@ -378,7 +424,7 @@ void glBindBuffer(GLenum target, GLuint buffer) {
 		vertex_array_unit = buffer;
 		break;
 	case GL_ELEMENT_ARRAY_BUFFER:
-		cur_vao->index_array_unit = buffer;
+		set_vao_buffer(&cur_vao->index_array_unit, buffer);
 		break;
 	case GL_UNIFORM_BUFFER:
 		uniform_array_unit = buffer;
@@ -399,27 +445,14 @@ void glDeleteBuffers(GLsizei n, const GLuint *gl_buffers) {
 	for (int j = 0; j < n; j++) {
 		if (gl_buffers[j]) {
 			vbo *gpu_buf = (vbo *)gl_buffers[j];
-#if defined(HAVE_SCRATCH_MEMORY) && !defined(DISABLE_CIRCULAR_POOL)
-			if (gpu_buf->ptr && !gpu_buf->scratch) {
-#else
-			if (gpu_buf->ptr) {
-#endif
-				if (gpu_buf->last_frame != OBJ_NOT_USED && (vgl_framecount - gpu_buf->last_frame <= FRAME_PURGE_FREQ)) {
-					mark_as_dirty(gpu_buf->ptr);
-				} else {
-					vgl_free(gpu_buf->ptr);
-				}
-				// Setting back to NULL just to prevent double free crashes
-				gpu_buf->ptr = NULL;
+			if (gpu_buf->magic != VBO_MAGIC || gpu_buf->deleted) { // Is deleted already
+				continue;
 			}
 			if ((vbo *)vertex_array_unit == gpu_buf) {
 				vertex_array_unit = 0;
 			}
 			if ((vbo *)uniform_array_unit == gpu_buf) {
 				uniform_array_unit = 0;
-			}
-			if ((vbo *)cur_vao->index_array_unit == gpu_buf) {
-				cur_vao->index_array_unit = 0;
 			}
 			if (gpu_buf->prev) {
 				((vbo *)gpu_buf->prev)->next = gpu_buf->next;
@@ -429,7 +462,25 @@ void glDeleteBuffers(GLsizei n, const GLuint *gl_buffers) {
 			if (gpu_buf->next) {
 				((vbo *)gpu_buf->next)->prev = gpu_buf->prev;
 			}
-			vgl_free(gpu_buf);
+			forget_uniform_buffer(gl_buffers[j]);
+			forget_ffp_buffer(gl_buffers[j]);
+
+			// The bound vertex array object lets go of the buffer, others keep it alive until they are deleted or changed
+			gpu_buf->refs++;
+			if (cur_vao->index_array_unit == gl_buffers[j]) {
+				set_vao_buffer(&cur_vao->index_array_unit, 0);
+			}
+			for (int i = 0; i < VERTEX_ATTRIBS_NUM; i++) {
+				if (cur_vao->vertex_attrib_vbo[i] == gl_buffers[j]) {
+					set_vao_buffer(&cur_vao->vertex_attrib_vbo[i], 0);
+#if defined(HAVE_VERTEX_LAYOUT_CACHE) && !defined(STRICT_DRAW_COMPLIANCE) && !defined(DRAW_SPEEDHACK)
+					cur_vao->vertex_layout_version = ++vertex_layout_cur_ver;
+#endif
+				}
+			}
+			gpu_buf->deleted = GL_TRUE;
+			uint32_t last = gl_buffers[j];
+			set_vao_buffer(&last, 0);
 		}
 	}
 }

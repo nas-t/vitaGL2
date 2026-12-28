@@ -172,16 +172,20 @@ char vgl_file_cache_path[256];
 		ubo *u = p->vert_ubos; \
 		while (u) { \
 			ubo *b = u->alias ? u->alias : u; \
-			sceGxmSetVertexUniformBuffer(gxm_context, u->idx, (uint8_t *)ubo_buf[b->bind]->ptr + ubo_offset[b->bind]); \
-			ubo_buf[b->bind]->last_frame = vgl_framecount; \
+			if (ubo_buf[b->bind]) { \
+				sceGxmSetVertexUniformBuffer(gxm_context, u->idx, (uint8_t *)ubo_buf[b->bind]->ptr + ubo_offset[b->bind]); \
+				ubo_buf[b->bind]->last_frame = vgl_framecount; \
+			} \
 			u = (ubo *)u->chain; \
 		} \
 	} \
 	if (p->frag_ubos) { \
 		ubo *u = p->frag_ubos; \
 		while (u) { \
-			sceGxmSetFragmentUniformBuffer(gxm_context, u->idx, (uint8_t *)ubo_buf[u->bind]->ptr + ubo_offset[u->bind]); \
-			ubo_buf[u->bind]->last_frame = vgl_framecount; \
+			if (ubo_buf[u->bind]) { \
+				sceGxmSetFragmentUniformBuffer(gxm_context, u->idx, (uint8_t *)ubo_buf[u->bind]->ptr + ubo_offset[u->bind]); \
+				ubo_buf[u->bind]->last_frame = vgl_framecount; \
+			} \
 			u = (ubo *)u->chain; \
 		} \
 	}
@@ -224,16 +228,20 @@ char vgl_file_cache_path[256];
 		ubo *u = p->vert_ubos; \
 		while (u) { \
 			ubo *b = u->alias ? u->alias : u; \
-			sceGxmSetVertexUniformBuffer(gxm_context, u->idx, (uint8_t *)ubo_buf[b->bind]->ptr + ubo_offset[b->bind]); \
-			ubo_buf[b->bind]->last_frame = vgl_framecount; \
+			if (ubo_buf[b->bind]) { \
+				sceGxmSetVertexUniformBuffer(gxm_context, u->idx, (uint8_t *)ubo_buf[b->bind]->ptr + ubo_offset[b->bind]); \
+				ubo_buf[b->bind]->last_frame = vgl_framecount; \
+			} \
 			u = (ubo *)u->chain; \
 		} \
 	} \
 	if (p->frag_ubos) { \
 		ubo *u = p->frag_ubos; \
 		while (u) { \
-			sceGxmSetFragmentUniformBuffer(gxm_context, u->idx, (uint8_t *)ubo_buf[u->bind]->ptr + ubo_offset[u->bind]); \
-			ubo_buf[u->bind]->last_frame = vgl_framecount; \
+			if (ubo_buf[u->bind]) { \
+				sceGxmSetFragmentUniformBuffer(gxm_context, u->idx, (uint8_t *)ubo_buf[u->bind]->ptr + ubo_offset[u->bind]); \
+				ubo_buf[u->bind]->last_frame = vgl_framecount; \
+			} \
 			u = (ubo *)u->chain; \
 		} \
 	}
@@ -586,6 +594,14 @@ static inline __attribute__((always_inline)) program *find_program(GLuint handle
 #define GRAB_SHADER(s, handle) shader *s = shaders[handle - 1];
 #define GRAB_PROGRAM(p, handle) program *p = &progs[handle - 1];
 #endif
+
+void forget_uniform_buffer(uint32_t buffer) {
+	for (int i = 0; i < UBOS_NUM; i++) {
+		if (ubo_buf[i] == (vbo *)buffer) {
+			ubo_buf[i] = NULL;
+		}
+	}
+}
 
 void release_shader(shader *s) {
 	// Deallocating shader and unregistering it from sceGxmShaderPatcher
@@ -3880,7 +3896,7 @@ void glVertexAttribPointer(GLuint index, GLint size, GLenum type, GLboolean norm
 	uint16_t old_stride = cur_vao->vertex_stream_config[index].stride;
 #endif
 	cur_vao->vertex_attrib_offsets[index] = (uint32_t)pointer;
-	cur_vao->vertex_attrib_vbo[index] = vertex_array_unit;
+	set_vao_buffer(&cur_vao->vertex_attrib_vbo[index], vertex_array_unit);
 
 	SceGxmVertexAttribute *attributes = &cur_vao->vertex_attrib_config[index];
 	SceGxmVertexStream *streams = &cur_vao->vertex_stream_config[index];
