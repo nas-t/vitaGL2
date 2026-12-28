@@ -1,7 +1,7 @@
 # OpenGL ES 2.0: what is missing or different
 
 State after the first step of vitaGL2. Everything here was found by reading the code or with the tests on the PC
-(`tests/run.py`). `samples/webgl_water` has run on a real Vita (firmware 3.60); nothing else has yet.
+(`tests/run.py`). On a real Vita (firmware 3.60) `tests/vita` and `samples/webgl_water` have run.
 
 ## Missing functions
 
@@ -30,6 +30,9 @@ State after the first step of vitaGL2. Everything here was found by reading the 
 * Memory of replaced shader sources and of shader logs is freed.
 * `glTexImage2D` with `GL_RGBA` as internal format and `GL_HALF_FLOAT_OES` makes a half float texture, as
   OES_texture_half_float says. vitaGL made one with 8 bits per channel and copied the wrong data into it.
+* `vglMemFree` and `vglMemTotal` accept `VGL_MEM_ALL`. vitaGL always answered 0.
+* Matrices and arrays with several elements arrive in the shader correctly if the program came from vita-shaderc, seen
+  in the scene `uniforms` of `tests/vita`.
 * The library compiles with `HAVE_PTHREAD=1` again.
 
 ## Known differences from the specification
@@ -42,6 +45,11 @@ State after the first step of vitaGL2. Everything here was found by reading the 
   `vglShaderGxpBinary`: a GXP does not say what was a matrix.
 * If a vertex shader reads a texture that was just rendered, vitaGL2 does not wait for the rendering. Call `glFinish`
   in between.
+* `glTexImage2D` with a level above 0 ignores the data for uncompressed formats: vitaGL makes the smaller levels itself
+  from level 0. Seen in `tests/vita`.
+* `GL_UNPACK_ALIGNMENT` does not exist: rows are always read without padding, `glPixelStorei` gives `GL_INVALID_ENUM`.
+  The specification starts with an alignment of 4. Matters for widths whose rows are no multiple of 4 bytes.
+* `GL_ALPHA` textures give (1, 1, 1, a) in shaders instead of (0, 0, 0, a). Fixed function drawing shares the format.
 * `glValidateProgram` only repeats the result of the link.
 * Fixed function drawing makes its Cg shaders at run time and therefore needs `libshacccg.suprx`.
 * `glGetString(GL_VERSION)` says OpenGL ES 2.0 although the points above are open.

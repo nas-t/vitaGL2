@@ -1,0 +1,1030 @@
+/*
+ * Tests for a real Vita: pictures, stress and speed.
+ *
+ * The same program is linked once with the original vitaGL and once with vitaGL2 (see run.py), so it uses only
+ * functions that both have. Every scene consists of small cells. Where OpenGL ES 2.0 defines the result, the color in
+ * the middle of the cell is checked here; the whole picture is written to a file for the comparison on the PC.
+ */
+#include <malloc.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <psp2/io/fcntl.h>
+#include <psp2/io/stat.h>
+#include <psp2/kernel/clib.h>
+#include <psp2/kernel/processmgr.h>
+#include <psp2/kernel/threadmgr.h>
+#include <psp2/power.h>
+#include <vitaGL.h>
+
+#define FOLDER "ux0:data/vgl2test"
+#define WIDTH 480
+#define HEIGHT 272
+#define CELL_W 40
+#define CELL_H 34
+#define COLUMNS (WIDTH / CELL_W)
+
+typedef struct { float x, y, z, w; float c[4]; } vertex;
+typedef struct { GLuint id; GLint mvp, image, tint; } prog;
+
+static prog color, tex, cube, uniforms, heavy;
+static const float identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+static uint8_t pixels[WIDTH * HEIGHT * 4];
+static int cell, checks, wrong;
+static struct { const char *name; int cell, r, g, b, tolerance; } expected[COLUMNS * 8];
+static int expected_num;
+static unsigned seed = 1;
+
+static unsigned chance(unsigned n) { return (seed = seed * 1103515245 + 12345) / 65536 % n; }
+
+static void say(const char *format, ...) {
+	char text[256];
+	va_list a;
+	va_start(a, format);
+	int n = vsnprintf(text, sizeof(text), format, a);
+	va_end(a);
+	SceUID f = sceIoOpen(FOLDER "/log.txt", SCE_O_WRONLY | SCE_O_CREAT | SCE_O_APPEND, 0666);
+	if (f < 0) return;
+	sceIoWrite(f, text, n < (int)sizeof(text) ? n : (int)sizeof(text) - 1);
+	sceIoClose(f);
+}
+
+static void *load(const char *name, int *size) {
+	char path[128];
+	snprintf(path, sizeof(path), "app0:shaders/%s.gxp", name);
+	SceUID f = sceIoOpen(path, SCE_O_RDONLY, 0);
+	if (f < 0) {
+		say("ERROR: %s is missing\n", path);
+		sceKernelExitProcess(1);
+	}
+	*size = sceIoLseek32(f, 0, SCE_SEEK_END);
+	sceIoLseek32(f, 0, SCE_SEEK_SET);
+	void *data = malloc(*size);
+	sceIoRead(f, data, *size);
+	sceIoClose(f);
+	return data;
+}
+
+static GLuint link_program(const char *name) {
+	GLuint p = glCreateProgram();
+	for (int i = 0; i < 2; i++) {
+		char file[64];
+		int size;
+		snprintf(file, sizeof(file), "%s.%s", name, i ? "frag" : "vert");
+		void *data = load(file, &size);
+		GLuint s = glCreateShader(i ? GL_FRAGMENT_SHADER : GL_VERTEX_SHADER);
+		vglShaderGxpBinary(1, &s, data, size);
+		free(data);
+		glAttachShader(p, s);
+		glDeleteShader(s);
+	}
+	glBindAttribLocation(p, 0, "position");
+	glBindAttribLocation(p, 1, "color");
+	glLinkProgram(p);
+	return p;
+}
+
+static prog program(const char *name) {
+	prog p = {link_program(name)};
+	p.mvp = glGetUniformLocation(p.id, "mvp");
+	p.image = glGetUniformLocation(p.id, "image");
+	p.tint = glGetUniformLocation(p.id, "tint");
+	glUseProgram(p.id);
+	glUniformMatrix4fv(p.mvp, 1, GL_FALSE, identity);
+	if (p.image != -1) glUniform1i(p.image, 0);
+	return p;
+}
+
+/* ---- drawing ---- */
+
+static void next_cell(void) {
+	cell++;
+	glViewport(cell % COLUMNS * CELL_W + 2, cell / COLUMNS * CELL_H + 2, CELL_W - 4, CELL_H - 4);
+}
+
+// The color that the middle of the current cell must have
+static void expect(const char *name, int r, int g, int b, int tolerance) {
+	expected[expected_num].name = name;
+	expected[expected_num].cell = cell;
+	expected[expected_num].r = r;
+	expected[expected_num].g = g;
+	expected[expected_num].b = b;
+	expected[expected_num++].tolerance = tolerance;
+}
+
+static void attributes(const vertex *v) {
+	glBindBuffer(GL_ARRAY_BUFFER, 0);
+	glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, sizeof(vertex), v);
+	glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, sizeof(vertex), v->c);
+	glEnableVertexAttribArray(0);
+	glEnableVertexAttribArray(1);
+}
+
+static void rect(float x0, float y0, float x1, float y1, float z, float r, float g, float b, float a) {
+	vertex v[4];
+	for (int i = 0; i < 4; i++) v[i] = (vertex){i & 1 ? x1 : x0, i & 2 ? y1 : y0, z, 1, {r, g, b, a}};
+	attributes(v);
+	glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+}
+
+static void full(float r, float g, float b, float a) { rect(-1, -1, 1, 1, 0, r, g, b, a); }
+
+// Texture coordinates from s0, t0 to s1, t1
+static void textured(float s0, float t0, float s1, float t1) {
+	vertex v[4];
+	for (int i = 0; i < 4; i++) v[i] = (vertex){i & 1 ? 1 : -1, i & 2 ? 1 : -1, 0, 1, {i & 1 ? s1 : s0, i & 2 ? t1 : t0, 0, 1}};
+	attributes(v);
+	glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+}
+
+static void use_tex(void) {
+	glUseProgram(tex.id);
+	glUniform4f(tex.tint, 1, 1, 1, 1);
+}
+
+static GLuint texture(GLenum filter, GLenum wrap) {
+	GLuint t;
+	glGenTextures(1, &t);
+	glBindTexture(GL_TEXTURE_2D, t);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter == GL_NEAREST ? GL_NEAREST : GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrap);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrap);
+	return t;
+}
+
+static void fill(uint8_t *p, int n, int r, int g, int b, int a) {
+	for (int i = 0; i < n; i++, p += 4) p[0] = r, p[1] = g, p[2] = b, p[3] = a;
+}
+
+/* ---- scenes ---- */
+
+static void scene_clear(void) {
+	static const float c[4][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {1, 1, 0}};
+	glEnable(GL_SCISSOR_TEST);
+	for (int i = 0; i < 4; i++) {
+		next_cell();
+		glScissor(cell % COLUMNS * CELL_W + 4, 4, CELL_W - 8, CELL_H - 8);
+		glClearColor(c[i][0], c[i][1], c[i][2], 1);
+		glClear(GL_COLOR_BUFFER_BIT);
+		expect("scissored clear", 255 * c[i][0], 255 * c[i][1], 255 * c[i][2], 2);
+	}
+	next_cell(); // The scissor rectangle also cuts draws
+	glScissor(cell % COLUMNS * CELL_W + 4, 4, 10, CELL_H - 8);
+	full(1, 1, 1, 1);
+	expect("scissored draw", 0, 0, 0, 2);
+	glDisable(GL_SCISSOR_TEST);
+	next_cell();
+	full(1, 0, 0, 1);
+	glColorMask(GL_FALSE, GL_TRUE, GL_FALSE, GL_TRUE);
+	full(0, 1, 1, 1);
+	glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+	expect("color mask", 255, 255, 0, 2);
+}
+
+static void scene_primitives(void) {
+	static const GLenum modes[] = {GL_POINTS, GL_LINES, GL_LINE_STRIP, GL_LINE_LOOP, GL_TRIANGLES, GL_TRIANGLE_STRIP, GL_TRIANGLE_FAN};
+	vertex v[6];
+	static const float at[6][2] = {{-.7f, -.7f}, {.7f, -.7f}, {.7f, .7f}, {-.7f, .7f}, {-.9f, 0}, {-.7f, -.7f}};
+	for (int i = 0; i < 6; i++) v[i] = (vertex){at[i][0], at[i][1], 0, 1, {i & 1, i >> 1 & 1, 1, 1}};
+	for (int m = 0; m < 7; m++) {
+		next_cell();
+		attributes(v);
+		glDrawArrays(modes[m], 0, 6);
+	}
+	next_cell();
+	vertex p = {0, 0, 0, 1, {1, 0, 1, 1}};
+	attributes(&p);
+	glDrawArrays(GL_POINTS, 0, 1);
+	expect("point", 255, 0, 255, 2);
+	next_cell();
+	vertex t[3] = {{-1, -1, 0, 1, {1, 0, 0, 1}}, {1, -1, 0, 1, {0, 1, 0, 1}}, {0, 1, 0, 1, {0, 0, 1, 1}}};
+	attributes(t);
+	glDrawArrays(GL_TRIANGLES, 0, 3);
+	expect("interpolation", 64, 64, 128, 12);
+	next_cell(); // Perspective: w differs
+	vertex w[4] = {{-1, -1, 0, 1, {1, 0, 0, 1}}, {4, -4, 0, 4, {0, 1, 0, 1}}, {-1, 1, 0, 1, {1, 0, 0, 1}}, {4, 4, 0, 4, {0, 1, 0, 1}}};
+	attributes(w);
+	glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+	expect("perspective", 204, 51, 0, 10);
+}
+
+static void scene_indices(void) {
+	vertex v[8];
+	for (int i = 0; i < 4; i++) {
+		v[i] = (vertex){i & 1 ? 1 : -1, i & 2 ? 1 : -1, 0, 1, {1, 0, 0, 1}};
+		v[i + 4] = v[i];
+		v[i + 4].c[0] = 0, v[i + 4].c[1] = 1;
+	}
+	uint8_t i8[] = {4, 5, 6, 6, 5, 7};
+	uint16_t i16[] = {0, 1, 2, 4, 5, 6, 6, 5, 7};
+	uint32_t i32[] = {4, 5, 6, 6, 5, 7};
+	next_cell(), attributes(v), glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_BYTE, i8), expect("8-bit indices", 0, 255, 0, 2);
+	next_cell(), attributes(v), glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_SHORT, i16 + 3), expect("16-bit indices", 0, 255, 0, 2);
+	next_cell(), attributes(v), glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, i32), expect("32-bit indices", 0, 255, 0, 2);
+	GLuint b[2];
+	glGenBuffers(2, b);
+	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, b[1]);
+	glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(i16), i16, GL_STATIC_DRAW);
+	next_cell(), attributes(v);
+	glBindBuffer(GL_ARRAY_BUFFER, b[0]);
+	glBufferData(GL_ARRAY_BUFFER, sizeof(v), v, GL_STATIC_DRAW);
+	glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, sizeof(vertex), 0);
+	glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, sizeof(vertex), (void *)16);
+	glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_SHORT, (void *)6);
+	expect("index buffer with offset", 0, 255, 0, 2);
+	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+	next_cell(), attributes(v), glDrawArrays(GL_TRIANGLE_STRIP, 4, 4), expect("first vertex", 0, 255, 0, 2);
+	glDeleteBuffers(2, b);
+}
+
+static void scene_attributes(void) {
+	static const float corners[8] = {-1, -1, 1, -1, -1, 1, 1, 1};
+	static const uint8_t u8[16] = {255, 128, 0, 255, 255, 128, 0, 255, 255, 128, 0, 255, 255, 128, 0, 255};
+	static const uint16_t u16[16] = {0, 32768, 65535, 65535, 0, 32768, 65535, 65535, 0, 32768, 65535, 65535, 0, 32768, 65535, 65535};
+	static const int16_t s16[16] = {32767, 0, 16384, 32767, 32767, 0, 16384, 32767, 32767, 0, 16384, 32767, 32767, 0, 16384, 32767};
+	static const int8_t s8[16] = {127, 64, 0, 127, 127, 64, 0, 127, 127, 64, 0, 127, 127, 64, 0, 127};
+	static const int8_t raw[8] = {-1, -1, 1, -1, -1, 1, 1, 1};
+	glBindBuffer(GL_ARRAY_BUFFER, 0);
+	glEnableVertexAttribArray(0);
+	glEnableVertexAttribArray(1);
+	glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, corners);
+	next_cell(), glVertexAttribPointer(1, 4, GL_UNSIGNED_BYTE, GL_TRUE, 0, u8), glDrawArrays(GL_TRIANGLE_STRIP, 0, 4), expect("normalized ubyte", 255, 128, 0, 2);
+	next_cell(), glVertexAttribPointer(1, 4, GL_UNSIGNED_SHORT, GL_TRUE, 0, u16), glDrawArrays(GL_TRIANGLE_STRIP, 0, 4), expect("normalized ushort", 0, 128, 255, 2);
+	next_cell(), glVertexAttribPointer(1, 4, GL_SHORT, GL_TRUE, 0, s16), glDrawArrays(GL_TRIANGLE_STRIP, 0, 4), expect("normalized short", 255, 0, 128, 2);
+	next_cell(), glVertexAttribPointer(1, 4, GL_BYTE, GL_TRUE, 0, s8), glDrawArrays(GL_TRIANGLE_STRIP, 0, 4), expect("normalized byte", 255, 128, 0, 3);
+	next_cell(), glVertexAttribPointer(0, 2, GL_BYTE, GL_FALSE, 0, raw), glDrawArrays(GL_TRIANGLE_STRIP, 0, 4), expect("byte positions", 255, 128, 0, 3);
+	glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, corners);
+	next_cell(), glDisableVertexAttribArray(1), glVertexAttrib4f(1, 0, 1, 1, 1), glDrawArrays(GL_TRIANGLE_STRIP, 0, 4), expect("constant attribute", 0, 255, 255, 2);
+	static const float rgb[12] = {1, 0, 1, 1, 0, 1, 1, 0, 1, 1, 0, 1};
+	glEnableVertexAttribArray(1);
+	next_cell(), glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 0, rgb), glDrawArrays(GL_TRIANGLE_STRIP, 0, 4), expect("three components", 255, 0, 255, 2);
+}
+
+static void scene_depth(void) {
+	static const GLenum funcs[] = {GL_NEVER, GL_LESS, GL_EQUAL, GL_LEQUAL, GL_GREATER, GL_NOTEQUAL, GL_GEQUAL, GL_ALWAYS};
+	static const uint8_t nearer[] = {0, 1, 0, 1, 0, 1, 0, 1}, same[] = {0, 0, 1, 1, 0, 0, 1, 1};
+	glEnable(GL_DEPTH_TEST);
+	for (int i = 0; i < 16; i++) { // The second rectangle is nearer, then at the same depth
+		next_cell();
+		glDepthFunc(GL_ALWAYS);
+		rect(-1, -1, 1, 1, 0.5f, 1, 0, 0, 1);
+		glDepthFunc(funcs[i & 7]);
+		rect(-1, -1, 1, 1, i < 8 ? 0 : 0.5f, 0, 1, 0, 1);
+		int passes = i < 8 ? nearer[i] : same[i - 8];
+		expect(i < 8 ? "depth function, nearer" : "depth function, same", passes ? 0 : 255, passes ? 255 : 0, 0, 2);
+	}
+	next_cell();
+	glDepthFunc(GL_LESS);
+	glDepthMask(GL_FALSE);
+	rect(-1, -1, 1, 1, -0.5f, 1, 0, 0, 1);
+	glDepthMask(GL_TRUE);
+	rect(-1, -1, 1, 1, 0, 0, 1, 0, 1);
+	expect("depth mask", 0, 255, 0, 2);
+	next_cell();
+	rect(-1, -1, 1, 1, 0, 1, 0, 0, 1);
+	glEnable(GL_POLYGON_OFFSET_FILL);
+	glPolygonOffset(-1, -8);
+	rect(-1, -1, 1, 1, 0, 0, 1, 0, 1);
+	glDisable(GL_POLYGON_OFFSET_FILL);
+	expect("polygon offset", 0, 255, 0, 2);
+	next_cell();
+	glDepthRangef(0.5f, 1);
+	rect(-1, -1, 1, 1, -1, 1, 0, 0, 1);
+	glDepthRangef(0, 0.5f);
+	rect(-1, -1, 1, 1, 0.5f, 0, 1, 0, 1);
+	glDepthRangef(0, 1);
+	expect("depth range", 0, 255, 0, 2);
+	next_cell();
+	rect(-1, -1, 1, 1, -0.9f, 1, 0, 0, 1);
+	glClear(GL_DEPTH_BUFFER_BIT);
+	rect(-1, -1, 1, 1, 0.9f, 0, 1, 0, 1);
+	expect("depth clear in the middle", 0, 255, 0, 2);
+	glDisable(GL_DEPTH_TEST);
+}
+
+static void stencil_case(const char *name, GLenum op, int start, int result) {
+	next_cell();
+	glClearStencil(start);
+	glClear(GL_STENCIL_BUFFER_BIT);
+	glStencilFunc(GL_ALWAYS, 5, 0xFF);
+	glStencilOp(GL_KEEP, GL_KEEP, op);
+	full(1, 0, 0, 1);
+	glStencilFunc(GL_EQUAL, result, 0xFF);
+	glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+	full(0, 1, 0, 1);
+	expect(name, 0, 255, 0, 2);
+}
+
+static void scene_stencil(void) {
+	glEnable(GL_STENCIL_TEST);
+	stencil_case("stencil keep", GL_KEEP, 3, 3);
+	stencil_case("stencil zero", GL_ZERO, 3, 0);
+	stencil_case("stencil replace", GL_REPLACE, 3, 5);
+	stencil_case("stencil incr", GL_INCR, 3, 4);
+	stencil_case("stencil decr", GL_DECR, 3, 2);
+	stencil_case("stencil incr at the top", GL_INCR, 255, 255);
+	stencil_case("stencil decr at the bottom", GL_DECR, 0, 0);
+	stencil_case("stencil incr wrap", GL_INCR_WRAP, 255, 0);
+	stencil_case("stencil decr wrap", GL_DECR_WRAP, 0, 255);
+	stencil_case("stencil invert", GL_INVERT, 0xF0, 0x0F);
+	next_cell(); // Only the masked bits are written
+	glClearStencil(0);
+	glClear(GL_STENCIL_BUFFER_BIT);
+	glStencilMask(0x0F);
+	glStencilFunc(GL_ALWAYS, 0xFF, 0xFF);
+	glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
+	full(1, 0, 0, 1);
+	glStencilMask(0xFF);
+	glStencilFunc(GL_EQUAL, 0x0F, 0xFF);
+	glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+	full(0, 1, 0, 1);
+	expect("stencil write mask", 0, 255, 0, 2);
+	next_cell(); // ref < stencil: 1 < 2
+	glClearStencil(2);
+	glClear(GL_STENCIL_BUFFER_BIT);
+	glStencilFunc(GL_LESS, 1, 0xFF);
+	full(0, 1, 0, 1);
+	expect("stencil less", 0, 255, 0, 2);
+	glDisable(GL_STENCIL_TEST);
+	glClearStencil(0);
+}
+
+static void scene_blend(void) {
+	static const struct { const char *name; GLenum s, d, eq; int r, g, b; } c[] = {
+		{"alpha", GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_FUNC_ADD, 143, 41, 51},
+		{"add", GL_ONE, GL_ONE, GL_FUNC_ADD, 255, 102, 102},
+		{"multiply", GL_DST_COLOR, GL_ZERO, GL_FUNC_ADD, 41, 0, 10},
+		{"screen", GL_ONE, GL_ONE_MINUS_SRC_COLOR, GL_FUNC_ADD, 214, 102, 92},
+		{"zero, one", GL_ZERO, GL_ONE, GL_FUNC_ADD, 51, 102, 51},
+		{"destination alpha", GL_DST_ALPHA, GL_ONE_MINUS_DST_ALPHA, GL_FUNC_ADD, 204, 0, 51},
+		{"subtract", GL_ONE, GL_ONE, GL_FUNC_SUBTRACT, 153, 0, 0},
+		{"reverse subtract", GL_ONE, GL_ONE, GL_FUNC_REVERSE_SUBTRACT, 0, 102, 0},
+		{"one, one minus alpha", GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_FUNC_ADD, 224, 41, 71},
+	};
+	for (unsigned i = 0; i < sizeof(c) / sizeof(*c); i++) {
+		next_cell();
+		full(0.2f, 0.4f, 0.2f, 1);
+		glEnable(GL_BLEND);
+		glBlendFunc(c[i].s, c[i].d);
+		glBlendEquation(c[i].eq);
+		full(0.8f, 0, 0.2f, 0.6f);
+		glDisable(GL_BLEND);
+		expect(c[i].name, c[i].r, c[i].g, c[i].b, 3);
+	}
+	glBlendEquation(GL_FUNC_ADD);
+	next_cell(); // Separate functions for color and alpha, alpha becomes visible with a second draw
+	full(0, 0, 0, 1);
+	glEnable(GL_BLEND);
+	glBlendFuncSeparate(GL_ONE, GL_ZERO, GL_ZERO, GL_ZERO);
+	full(1, 0, 0, 1);
+	glBlendFunc(GL_ONE_MINUS_DST_ALPHA, GL_ZERO);
+	full(0, 1, 0, 1);
+	glDisable(GL_BLEND);
+	expect("separate functions", 0, 255, 0, 2);
+}
+
+static void scene_cull(void) {
+	static const GLenum faces[] = {GL_BACK, GL_FRONT, GL_FRONT_AND_BACK}, fronts[] = {GL_CCW, GL_CW};
+	glEnable(GL_CULL_FACE);
+	for (int i = 0; i < 6; i++) { // The strip is counter-clockwise
+		next_cell();
+		glCullFace(faces[i % 3]);
+		glFrontFace(fronts[i / 3]);
+		full(0, 1, 0, 1);
+		int visible = i == 0 || i == 4;
+		expect("culling", 0, visible ? 255 : 0, 0, 2);
+	}
+	glCullFace(GL_BACK);
+	glFrontFace(GL_CCW);
+	glDisable(GL_CULL_FACE);
+}
+
+static void scene_formats(void) {
+	static const uint8_t rgba[4] = {255, 128, 0, 255}, rgb[4] = {0, 128, 255, 0}, la[2] = {200, 255};
+	static const uint16_t p565 = 31 << 11 | 32 << 5, p4444 = 15 << 12 | 8 << 4 | 15, p5551 = 16 << 6 | 31 << 1 | 1;
+	static const struct { const char *name; GLenum format, type; const void *data; int r, g, b; } c[] = {
+		{"RGBA8", GL_RGBA, GL_UNSIGNED_BYTE, rgba, 255, 128, 0},
+		{"RGB8", GL_RGB, GL_UNSIGNED_BYTE, rgb, 0, 128, 255},
+		{"RGB565", GL_RGB, GL_UNSIGNED_SHORT_5_6_5, &p565, 255, 130, 0},
+		{"RGBA4444", GL_RGBA, GL_UNSIGNED_SHORT_4_4_4_4, &p4444, 255, 0, 136},
+		{"RGBA5551", GL_RGBA, GL_UNSIGNED_SHORT_5_5_5_1, &p5551, 0, 132, 255},
+		{"LUMINANCE", GL_LUMINANCE, GL_UNSIGNED_BYTE, la, 200, 200, 200},
+		{"LUMINANCE_ALPHA", GL_LUMINANCE_ALPHA, GL_UNSIGNED_BYTE, la, 200, 200, 200},
+		{"ALPHA", GL_ALPHA, GL_UNSIGNED_BYTE, la, 0, 0, 0},
+	};
+	use_tex();
+	GLuint t[9];
+	for (int i = 0; i < 8; i++) {
+		uint8_t data[8 * 8 * 4];
+		int size = c[i].type != GL_UNSIGNED_BYTE ? 2 : c[i].format == GL_RGBA ? 4 : c[i].format == GL_RGB ? 3 : c[i].format == GL_LUMINANCE_ALPHA ? 2 : 1;
+		for (int k = 0; k < 64; k++) memcpy(data + k * size, c[i].data, size);
+		next_cell();
+		t[i] = texture(GL_NEAREST, GL_CLAMP_TO_EDGE);
+		glTexImage2D(GL_TEXTURE_2D, 0, c[i].format, 8, 8, 0, c[i].format, c[i].type, data);
+		textured(0, 0, 1, 1);
+		expect(c[i].name, c[i].r, c[i].g, c[i].b, 3);
+	}
+	next_cell(); // DXT1: all texels have the first color, green
+	uint8_t dxt[8] = {0xE0, 0x07, 0, 0, 0, 0, 0, 0}, blocks[32];
+	for (int i = 0; i < 4; i++) memcpy(blocks + i * 8, dxt, 8);
+	t[8] = texture(GL_NEAREST, GL_CLAMP_TO_EDGE);
+	glCompressedTexImage2D(GL_TEXTURE_2D, 0, GL_COMPRESSED_RGB_S3TC_DXT1_EXT, 8, 8, 0, 32, blocks);
+	textured(0, 0, 1, 1);
+	expect("DXT1", 0, 255, 0, 3);
+	glDeleteTextures(9, t);
+}
+
+static void scene_sampling(void) {
+	uint8_t data[64 * 64 * 4];
+	GLuint t[8];
+	use_tex();
+	static const GLenum wraps[] = {GL_REPEAT, GL_CLAMP_TO_EDGE, GL_MIRRORED_REPEAT};
+	for (int i = 0; i < 3; i++) { // Left half red, right half green; the middle shows s = 1.25
+		for (int k = 0; k < 64; k++) fill(data + k * 4, 1, k % 8 < 4 ? 255 : 0, k % 8 < 4 ? 0 : 255, 0, 255);
+		next_cell();
+		t[i] = texture(GL_NEAREST, wraps[i]);
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 8, 8, 0, GL_RGBA, GL_UNSIGNED_BYTE, data);
+		textured(0.25f, 0, 2.25f, 1);
+		expect("wrap mode", i == 0 ? 255 : 0, i == 0 ? 0 : 255, 0, 2);
+	}
+	next_cell(); // Between a black and a white texel
+	fill(data, 4, 0, 0, 0, 255);
+	fill(data + 4, 1, 255, 255, 255, 255);
+	fill(data + 12, 1, 255, 255, 255, 255);
+	t[3] = texture(GL_LINEAR, GL_CLAMP_TO_EDGE);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 2, 2, 0, GL_RGBA, GL_UNSIGNED_BYTE, data);
+	textured(0, 0, 1, 1);
+	expect("linear filter", 128, 128, 128, 12);
+	next_cell(); // Every level has another color; 64 texels on 9 pixels: level 3
+	t[4] = texture(GL_NEAREST_MIPMAP_NEAREST, GL_REPEAT);
+	for (int level = 0, size = 64; size; level++, size /= 2) {
+		fill(data, size * size, level == 3 ? 0 : 255, level == 3 ? 255 : 0, 0, 255);
+		glTexImage2D(GL_TEXTURE_2D, level, GL_RGBA, size, size, 0, GL_RGBA, GL_UNSIGNED_BYTE, data);
+	}
+	textured(0, 0, 4, 4);
+	expect("own mipmap levels", 0, 255, 0, 2);
+	next_cell(); // A fine pattern becomes gray
+	for (int k = 0; k < 64 * 64; k++) fill(data + k * 4, 1, (k + k / 64) & 1 ? 255 : 0, (k + k / 64) & 1 ? 255 : 0, 0, 255);
+	t[5] = texture(GL_LINEAR_MIPMAP_LINEAR, GL_REPEAT);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 64, 64, 0, GL_RGBA, GL_UNSIGNED_BYTE, data);
+	glGenerateMipmap(GL_TEXTURE_2D);
+	textured(0, 0, 4, 4);
+	expect("glGenerateMipmap", 128, 128, 0, 12);
+	next_cell(); // Size that is no power of two, the middle replaced
+	fill(data, 23 * 13, 255, 0, 0, 255);
+	t[6] = texture(GL_NEAREST, GL_CLAMP_TO_EDGE);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 23, 13, 0, GL_RGBA, GL_UNSIGNED_BYTE, data);
+	fill(data, 7 * 5, 0, 0, 255, 255);
+	glTexSubImage2D(GL_TEXTURE_2D, 0, 8, 4, 7, 5, GL_RGBA, GL_UNSIGNED_BYTE, data);
+	textured(0, 0, 1, 1);
+	expect("glTexSubImage2D", 0, 0, 255, 2);
+	next_cell(); // Rows of 3 bytes per texel are padded to 4 bytes: 5 * 3 = 15 -> 16
+	for (int y = 0; y < 5; y++) for (int x = 0; x < 16; x++) data[y * 16 + x] = x == 15 ? 255 : x % 3 == 1 ? 255 : 0;
+	t[7] = texture(GL_NEAREST, GL_CLAMP_TO_EDGE);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, 5, 5, 0, GL_RGB, GL_UNSIGNED_BYTE, data);
+	textured(0, 0, 1, 1);
+	expect("unpack alignment", 0, 255, 0, 2);
+	glDeleteTextures(8, t);
+}
+
+static void scene_cube(void) {
+	static const uint8_t c[6][3] = {{255, 0, 0}, {0, 255, 0}, {0, 0, 255}, {255, 255, 0}, {0, 255, 255}, {255, 0, 255}};
+	uint8_t data[16 * 16 * 4];
+	GLuint t;
+	glUseProgram(cube.id);
+	glGenTextures(1, &t);
+	glBindTexture(GL_TEXTURE_CUBE_MAP, t);
+	for (int i = 0; i < 6; i++) {
+		fill(data, 256, c[i][0], c[i][1], c[i][2], 255);
+		glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, 0, GL_RGBA, 16, 16, 0, GL_RGBA, GL_UNSIGNED_BYTE, data);
+	}
+	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	for (int i = 0; i < 6; i++) {
+		float d[3] = {0.1f, 0.1f, 0.1f};
+		d[i / 2] = i & 1 ? -1 : 1;
+		next_cell();
+		full(d[0], d[1], d[2], 1);
+		expect("cube map side", c[i][0], c[i][1], c[i][2], 2);
+	}
+	glBindTexture(GL_TEXTURE_CUBE_MAP, 0);
+	glDeleteTextures(1, &t);
+}
+
+static GLuint target(GLuint *t, int size, GLenum type) {
+	GLuint f;
+	*t = texture(GL_NEAREST, GL_CLAMP_TO_EDGE);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, size, size, 0, GL_RGBA, type, NULL);
+	glGenFramebuffers(1, &f);
+	glBindFramebuffer(GL_FRAMEBUFFER, f);
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, *t, 0);
+	return f;
+}
+
+static void scene_framebuffer(void) {
+	GLuint t[2], f[2], depth;
+	f[0] = target(&t[0], 64, GL_UNSIGNED_BYTE);
+	glGenRenderbuffers(1, &depth);
+	glBindRenderbuffer(GL_RENDERBUFFER, depth);
+	glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT16, 64, 64);
+	glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, depth);
+	if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) say("WRONG framebuffer: not complete\n"), wrong++;
+	glViewport(0, 0, 64, 64);
+	glClearColor(0, 0, 1, 1);
+	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+	glUseProgram(color.id);
+	glEnable(GL_DEPTH_TEST);
+	glDepthFunc(GL_LESS);
+	rect(-1, -1, 0, 0, 0, 0, 1, 0, 1); // Green in the lower left quarter, the red one is hidden
+	rect(-1, -1, 0, 0, 0.5f, 1, 0, 0, 1);
+	glDisable(GL_DEPTH_TEST);
+	f[1] = target(&t[1], 32, GL_UNSIGNED_BYTE); // From one target into the other
+	glViewport(0, 0, 32, 32);
+	use_tex();
+	glUniform4f(tex.tint, 1, 0.5f, 1, 1);
+	glBindTexture(GL_TEXTURE_2D, t[0]);
+	textured(0, 0, 1, 1);
+	uint8_t p[4] = {0};
+	glReadPixels(4, 4, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, p);
+	checks++;
+	if (p[0] > 2 || abs(p[1] - 128) > 2 || p[2] > 2) say("WRONG glReadPixels of a framebuffer: %d %d %d\n", p[0], p[1], p[2]), wrong++;
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+	glUniform4f(tex.tint, 1, 1, 1, 1);
+	next_cell(), glBindTexture(GL_TEXTURE_2D, t[0]), textured(0, 0, 0.5f, 0.5f), expect("lower left quarter", 0, 255, 0, 2);
+	next_cell(), textured(0.5f, 0.5f, 1, 1), expect("upper right quarter", 0, 0, 255, 2);
+	next_cell(), textured(0, 0.5f, 0.5f, 1), expect("upper left quarter", 0, 0, 255, 2);
+	next_cell(), glBindTexture(GL_TEXTURE_2D, t[1]), textured(0, 0, 0.5f, 0.5f), expect("second target", 0, 128, 0, 3);
+	next_cell(), textured(0, 0, 1, 1);
+	glDeleteFramebuffers(2, f);
+	glDeleteRenderbuffers(1, &depth);
+	glDeleteTextures(2, t);
+}
+
+static void scene_half_float(void) {
+	GLuint t[2], f;
+	f = target(&t[0], 32, GL_HALF_FLOAT_OES);
+	glViewport(0, 0, 32, 32);
+	glUseProgram(color.id);
+	full(4, -2, 0.5f, 1); // Cannot be stored in 8 bits
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+	use_tex();
+	glUniform4f(tex.tint, 0.125f, -0.25f, 1, 1);
+	next_cell(), textured(0, 0, 1, 1), expect("half float target", 128, 128, 128, 3);
+	static const uint16_t texel[4] = {0x4400, 0xC000, 0x3800, 0x3C00}; // 4, -2, 0.5, 1
+	uint16_t data[8 * 8 * 4];
+	for (int i = 0; i < 64; i++) memcpy(data + i * 4, texel, 8);
+	t[1] = texture(GL_NEAREST, GL_CLAMP_TO_EDGE);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 8, 8, 0, GL_RGBA, GL_HALF_FLOAT_OES, data);
+	next_cell(), textured(0, 0, 1, 1), expect("half float texture", 128, 128, 128, 3);
+	glDeleteFramebuffers(1, &f);
+	glDeleteTextures(2, t);
+}
+
+static void scene_uniforms(void) {
+	static const float weights[3] = {0.5f, 0.25f, 1}, offsets[6] = {0.5f, 0, 0, 1, 0.25f, 0.25f};
+	static const float turn[4] = {0, 1, 1, 0}, mix3[9] = {1, 0, 0, 0, 0, 1, 0, 1, 0};
+	glUseProgram(uniforms.id); // p = (0.5, 0.5) -> (0.5, 0.5); (0.5, 0.5, 0.75) -> (0.5, 0.75, 0.5)
+	glUniform1fv(glGetUniformLocation(uniforms.id, "weights"), 3, weights);
+	glUniform2fv(glGetUniformLocation(uniforms.id, "offsets"), 3, offsets);
+	glUniformMatrix2fv(glGetUniformLocation(uniforms.id, "turn"), 1, GL_FALSE, turn);
+	glUniformMatrix3fv(glGetUniformLocation(uniforms.id, "mix3"), 1, GL_FALSE, mix3);
+	glUniform1i(glGetUniformLocation(uniforms.id, "count"), 6);
+	glUniform3f(uniforms.tint, 1, 1, 1);
+	next_cell(), full(0, 0, 0, 1), expect("uniform arrays and matrices", 128, 191, 128, 3);
+	glUniform3f(uniforms.tint, 1, 0, 0.5f);
+	next_cell(), full(0, 0, 0, 1), expect("changed uniform", 128, 0, 64, 3);
+	glUseProgram(color.id); // Every program keeps its values
+	next_cell(), full(1, 1, 0, 1), expect("other program", 255, 255, 0, 2);
+	glUseProgram(uniforms.id);
+	next_cell(), full(0, 0, 0, 1), expect("back to the first program", 128, 0, 64, 3);
+	glUseProgram(color.id);
+	float m[16];
+	memcpy(m, identity, sizeof(m));
+	m[0] = 0.5f, m[12] = -0.75f; // Smaller and to the left: the middle stays black
+	glUniformMatrix4fv(color.mvp, 1, GL_FALSE, m);
+	next_cell(), full(1, 1, 1, 1), expect("matrix", 0, 0, 0, 2);
+	glUniformMatrix4fv(color.mvp, 1, GL_FALSE, identity);
+}
+
+// Changes between two draws of one frame must not reach the first draw
+static void scene_updates(void) {
+	GLuint b, t;
+	vertex v[4];
+	for (int i = 0; i < 4; i++) v[i] = (vertex){i & 1 ? 1 : -1, i & 2 ? 1 : -1, 0, 1, {1, 0, 0, 1}};
+	glEnableVertexAttribArray(0);
+	glEnableVertexAttribArray(1);
+	glGenBuffers(1, &b);
+	glBindBuffer(GL_ARRAY_BUFFER, b);
+	glBufferData(GL_ARRAY_BUFFER, sizeof(v), v, GL_DYNAMIC_DRAW);
+	glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, sizeof(vertex), 0);
+	glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, sizeof(vertex), (void *)16);
+	next_cell(), glDrawArrays(GL_TRIANGLE_STRIP, 0, 4), expect("before glBufferSubData", 255, 0, 0, 2);
+	for (int i = 0; i < 4; i++) v[i].c[0] = 0, v[i].c[1] = 1;
+	glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(v), v);
+	next_cell(), glDrawArrays(GL_TRIANGLE_STRIP, 0, 4), expect("after glBufferSubData", 0, 255, 0, 2);
+	for (int i = 0; i < 4; i++) v[i].c[1] = 0, v[i].c[2] = 1;
+	glBufferData(GL_ARRAY_BUFFER, sizeof(v), v, GL_DYNAMIC_DRAW);
+	next_cell(), glDrawArrays(GL_TRIANGLE_STRIP, 0, 4), expect("after glBufferData", 0, 0, 255, 2);
+	glDeleteBuffers(1, &b); // The GPU has not drawn yet
+
+	uint8_t data[8 * 8 * 4];
+	use_tex();
+	fill(data, 64, 255, 0, 0, 255);
+	t = texture(GL_NEAREST, GL_CLAMP_TO_EDGE);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 8, 8, 0, GL_RGBA, GL_UNSIGNED_BYTE, data);
+	next_cell(), textured(0, 0, 1, 1), expect("before glTexSubImage2D", 255, 0, 0, 2);
+	fill(data, 64, 0, 255, 0, 255);
+	glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 8, 8, GL_RGBA, GL_UNSIGNED_BYTE, data);
+	next_cell(), textured(0, 0, 1, 1), expect("after glTexSubImage2D", 0, 255, 0, 2);
+	fill(data, 64, 0, 0, 255, 255);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 8, 8, 0, GL_RGBA, GL_UNSIGNED_BYTE, data);
+	next_cell(), textured(0, 0, 1, 1), expect("after glTexImage2D", 0, 0, 255, 2);
+	glDeleteTextures(1, &t);
+}
+
+static void scene_copy(void) {
+	next_cell();
+	full(0, 1, 1, 1);
+	expect("source of the copy", 0, 255, 255, 2);
+	GLuint t = texture(GL_NEAREST, GL_CLAMP_TO_EDGE);
+	glCopyTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 8, 8, 16, 16, 0);
+	use_tex();
+	next_cell(), textured(0, 0, 1, 1), expect("glCopyTexImage2D", 0, 255, 255, 2);
+	uint8_t data[16 * 16 * 4];
+	fill(data, 256, 255, 0, 0, 255);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 16, 16, 0, GL_RGBA, GL_UNSIGNED_BYTE, data);
+	glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 4, 4, 12, 12, 8, 8);
+	next_cell(), textured(0, 0, 1, 1), expect("glCopyTexSubImage2D", 0, 255, 255, 2);
+	glDeleteTextures(1, &t);
+}
+
+static void run_scene(const char *name, void (*scene)(void)) {
+	say("scene %s\n", name);
+	cell = -1;
+	expected_num = 0;
+	while (glGetError()) {}
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+	glViewport(0, 0, WIDTH, HEIGHT);
+	glClearColor(0, 0, 0, 1);
+	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+	glUseProgram(color.id);
+	scene();
+	GLenum error = glGetError();
+	memset(pixels, 0x55, sizeof(pixels));
+	glReadPixels(0, 0, WIDTH, HEIGHT, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+	for (int i = 0; i < expected_num; i++) {
+		int x = expected[i].cell % COLUMNS * CELL_W + CELL_W / 2, y = expected[i].cell / COLUMNS * CELL_H + CELL_H / 2;
+		const uint8_t *p = pixels + (y * WIDTH + x) * 4;
+		checks++;
+		if (abs(p[0] - expected[i].r) > expected[i].tolerance || abs(p[1] - expected[i].g) > expected[i].tolerance || abs(p[2] - expected[i].b) > expected[i].tolerance) {
+			wrong++;
+			say("WRONG %s, cell %d (%s): %d %d %d instead of %d %d %d\n", name, expected[i].cell, expected[i].name, p[0], p[1], p[2], expected[i].r, expected[i].g, expected[i].b);
+		}
+	}
+	if (error) wrong++, say("WRONG %s: GL error 0x%x\n", name, error);
+	char path[128];
+	snprintf(path, sizeof(path), FOLDER "/%s.raw", name);
+	SceUID f = sceIoOpen(path, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
+	sceIoWrite(f, pixels, sizeof(pixels));
+	sceIoClose(f);
+	vglSwapBuffers(GL_FALSE);
+}
+
+/* ---- stress ---- */
+
+// Pools of the library and the heap of the program. The original vitaGL always answers 0 for VGL_MEM_ALL
+static size_t free_now(void) {
+	size_t size = 0;
+	for (int i = 0; i < VGL_MEM_EXTERNAL; i++) size += vglMemFree(i);
+	return size - mallinfo().uordblks;
+}
+
+static size_t free_memory(void) {
+	for (int i = 0; i < 8; i++) { // Lets the library free what the GPU no longer needs
+		glClear(GL_COLOR_BUFFER_BIT);
+		vglSwapBuffers(GL_FALSE);
+	}
+	glFinish();
+	sceKernelDelayThread(100 * 1000);
+	return free_now();
+}
+
+static void stress_buffers(int n) {
+	static GLuint b[64];
+	static uint8_t data[65536];
+	int k = chance(64);
+	if (b[k]) glDeleteBuffers(1, &b[k]), b[k] = 0;
+	if (n < 0) {
+		glDeleteBuffers(64, b);
+		memset(b, 0, sizeof(b));
+		return;
+	}
+	int size = 128 + chance(sizeof(data) - 128);
+	vertex v[4];
+	for (int i = 0; i < 4; i++) v[i] = (vertex){i & 1 ? 1 : -1, i & 2 ? 1 : -1, 0, 1, {0, 1, 0, 1}};
+	memcpy(data, v, sizeof(v));
+	glGenBuffers(1, &b[k]);
+	glBindBuffer(GL_ARRAY_BUFFER, b[k]);
+	glBufferData(GL_ARRAY_BUFFER, size, data, GL_STATIC_DRAW);
+	glUseProgram(color.id);
+	glEnableVertexAttribArray(0);
+	glEnableVertexAttribArray(1);
+	glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, sizeof(vertex), 0);
+	glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, sizeof(vertex), (void *)16);
+	glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+	glBindBuffer(GL_ARRAY_BUFFER, 0);
+}
+
+static void stress_textures(int n) {
+	static GLuint t[32];
+	static uint8_t data[128 * 128 * 4];
+	int k = chance(32);
+	if (t[k]) glDeleteTextures(1, &t[k]), t[k] = 0;
+	if (n < 0) {
+		glDeleteTextures(32, t);
+		memset(t, 0, sizeof(t));
+		return;
+	}
+	int w = 1 + chance(128), h = 1 + chance(128);
+	fill(data, w * h, 0, 255, 0, 255);
+	use_tex();
+	t[k] = texture(GL_LINEAR, GL_CLAMP_TO_EDGE);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, data);
+	if (n & 1) glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, 1, GL_RGBA, GL_UNSIGNED_BYTE, data);
+	textured(0, 0, 1, 1);
+}
+
+static void stress_programs(int n) {
+	if (n < 0) return;
+	GLuint p = link_program("color");
+	glUseProgram(p);
+	glUniformMatrix4fv(glGetUniformLocation(p, "mvp"), 1, GL_FALSE, identity);
+	full(0, 1, 0, 1);
+	glUseProgram(color.id);
+	glDeleteProgram(p);
+}
+
+static void stress_framebuffers(int n) {
+	if (n < 0) return;
+	GLuint t, f = target(&t, 16 << chance(4), GL_UNSIGNED_BYTE);
+	glUseProgram(color.id);
+	full(0, 1, 0, 1);
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+	use_tex();
+	glBindTexture(GL_TEXTURE_2D, t);
+	textured(0, 0, 1, 1);
+	glDeleteFramebuffers(1, &f);
+	glDeleteTextures(1, &t);
+}
+
+static void run_stress(const char *name, void (*step)(int), int count, int per_frame) {
+	say("stress %s\n", name);
+	while (glGetError()) {}
+	glViewport(0, 0, WIDTH, HEIGHT);
+	size_t before[3], least = ~0u;
+	int bad = 0;
+	before[0] = free_memory();
+	for (int round = 1; round < 3; round++) { // Two rounds: a leak shows in both, a cache only in the first
+		for (int i = 0; i < count; i++) {
+			step(i);
+			if (i % per_frame == per_frame - 1) {
+				if (i % (per_frame * 8) == per_frame - 1) {
+					uint8_t p[4] = {0};
+					glReadPixels(WIDTH / 2, HEIGHT / 2, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, p);
+					bad += p[0] > 2 || p[1] < 253 || p[2] > 2;
+				}
+				vglSwapBuffers(GL_FALSE);
+				size_t now = free_now();
+				if (now < least) least = now;
+			}
+		}
+		step(-1);
+		before[round] = free_memory();
+	}
+	GLenum error = glGetError();
+	int lost = (int)(before[1] - before[2]);
+	checks++;
+	if (bad || error || lost > 16384) wrong++, say("WRONG ");
+	say("stress %s: %d steps, %d wrong pictures, GL error 0x%x, at most %d bytes in use, %d then %d bytes lost\n", name, 2 * count, bad, error, (int)(before[0] - least), (int)(before[0] - before[1]), lost);
+}
+
+/* ---- speed ---- */
+
+static GLuint bench_buffer, bench_textures[2], bench_targets[2], bench_target_textures[2];
+static uint8_t bench_data[256 * 256 * 4];
+#define GRID 200
+
+static void bench_small_draws(void) {
+	for (int i = 0; i < 1000; i++) {
+		float x = (i % 40) / 20.0f - 1, y = (i / 40) / 12.5f - 1;
+		rect(x, y, x + 0.04f, y + 0.07f, 0, 0, 1, 0, 1);
+	}
+}
+
+static void bench_uniforms(void) {
+	vertex v[4];
+	for (int i = 0; i < 4; i++) v[i] = (vertex){i & 1 ? 0.02f : -0.02f, i & 2 ? 0.03f : -0.03f, 0, 1, {1, 1, 0, 1}};
+	float m[16];
+	memcpy(m, identity, sizeof(m));
+	attributes(v);
+	for (int i = 0; i < 1000; i++) {
+		m[12] = (i % 40) / 20.0f - 1, m[13] = (i / 40) / 12.5f - 1;
+		glUniformMatrix4fv(color.mvp, 1, GL_FALSE, m);
+		glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+	}
+	glUniformMatrix4fv(color.mvp, 1, GL_FALSE, identity);
+}
+
+static void bench_binds(void) {
+	use_tex();
+	for (int i = 0; i < 1000; i++) {
+		glBindTexture(GL_TEXTURE_2D, bench_textures[i & 1]);
+		if (i & 1) glEnable(GL_BLEND);
+		else glDisable(GL_BLEND);
+		glViewport(i % 40 * 12, i / 40 * 10, 10, 9);
+		textured(0, 0, 1, 1);
+	}
+	glDisable(GL_BLEND);
+}
+
+static void bench_big_draw(void) {
+	glBindBuffer(GL_ARRAY_BUFFER, bench_buffer);
+	glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, sizeof(vertex), 0);
+	glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, sizeof(vertex), (void *)16);
+	glDrawArrays(GL_TRIANGLES, 0, GRID * GRID * 3);
+	glBindBuffer(GL_ARRAY_BUFFER, 0);
+}
+
+static void bench_overdraw(void) {
+	glEnable(GL_BLEND);
+	glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+	for (int i = 0; i < 30; i++) full(i & 1, i >> 1 & 1, 1, 0.1f);
+	glDisable(GL_BLEND);
+}
+
+static void bench_shader(void) {
+	glUseProgram(heavy.id);
+	vertex v[4];
+	for (int i = 0; i < 4; i++) v[i] = (vertex){i & 1 ? 1 : -1, i & 2 ? 1 : -1, 0, 1, {i & 1, i >> 1, 0.3f, 0.7f}};
+	attributes(v);
+	for (int i = 0; i < 4; i++) glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+}
+
+static void bench_framebuffers(void) {
+	use_tex();
+	for (int i = 0; i < 20; i++) {
+		glBindFramebuffer(GL_FRAMEBUFFER, bench_targets[i & 1]);
+		glViewport(0, 0, 256, 256);
+		glBindTexture(GL_TEXTURE_2D, bench_target_textures[~i & 1]);
+		textured(0, 0, 1, 1);
+	}
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
+static void bench_buffer_updates(void) {
+	vertex v[4];
+	static GLuint b;
+	if (!b) glGenBuffers(1, &b);
+	glBindBuffer(GL_ARRAY_BUFFER, b);
+	glBufferData(GL_ARRAY_BUFFER, 16384, NULL, GL_DYNAMIC_DRAW);
+	glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, sizeof(vertex), 0);
+	glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, sizeof(vertex), (void *)16);
+	for (int k = 0; k < 200; k++) {
+		for (int i = 0; i < 4; i++) v[i] = (vertex){(i & 1) * 0.1f + k * 0.009f - 1, i & 2 ? 1 : -1, 0, 1, {k & 1, 1, 0, 1}};
+		glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(v), v);
+		glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+	}
+	glBindBuffer(GL_ARRAY_BUFFER, 0);
+}
+
+static void bench_texture_uploads(void) {
+	use_tex();
+	glBindTexture(GL_TEXTURE_2D, bench_textures[0]);
+	for (int i = 0; i < 8; i++) {
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 256, 256, 0, GL_RGBA, GL_UNSIGNED_BYTE, bench_data);
+		textured(0, 0, 1, 1);
+	}
+}
+
+// The same amount of data without OpenGL: shows how much the speed of the memory differs between two starts
+static void bench_copy(void) {
+	static void *to;
+	if (!to) to = vglAlloc(sizeof(bench_data), VGL_MEM_VRAM);
+	for (int i = 0; i < 8; i++) sceClibMemcpy(to, bench_data, sizeof(bench_data));
+}
+
+static int by_size(const void *a, const void *b) { return *(const int *)a - *(const int *)b; }
+
+static void run_bench(const char *name, void (*frame)(void)) {
+	enum { FRAMES = 60 };
+	int cpu[FRAMES], all[FRAMES];
+	for (int i = -10; i < FRAMES; i++) {
+		glFinish();
+		SceUInt64 t0 = sceKernelGetProcessTimeWide();
+		glViewport(0, 0, WIDTH, HEIGHT);
+		glUseProgram(color.id);
+		glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+		frame();
+		SceUInt64 t1 = sceKernelGetProcessTimeWide();
+		glFinish();
+		SceUInt64 t2 = sceKernelGetProcessTimeWide();
+		if (i >= 0) cpu[i] = t1 - t0, all[i] = t2 - t0;
+		vglSwapBuffers(GL_FALSE);
+	}
+	qsort(cpu, FRAMES, sizeof(int), by_size);
+	qsort(all, FRAMES, sizeof(int), by_size);
+	say("bench %s: cpu %d all %d worst %d\n", name, cpu[FRAMES / 2], all[FRAMES / 2], all[FRAMES * 95 / 100]);
+}
+
+static void prepare_bench(void) {
+	vertex *v = malloc(GRID * GRID * 3 * sizeof(vertex));
+	for (int i = 0; i < GRID * GRID; i++) {
+		float x = (i % GRID) * 2.0f / GRID - 1, y = (i / GRID) * 2.0f / GRID - 1, s = 2.0f / GRID;
+		for (int k = 0; k < 3; k++) v[i * 3 + k] = (vertex){x + (k == 1) * s, y + (k == 2) * s, 0, 1, {(x + 1) / 2, (y + 1) / 2, 0.5f, 1}};
+	}
+	glGenBuffers(1, &bench_buffer);
+	glBindBuffer(GL_ARRAY_BUFFER, bench_buffer);
+	glBufferData(GL_ARRAY_BUFFER, GRID * GRID * 3 * sizeof(vertex), v, GL_STATIC_DRAW);
+	glBindBuffer(GL_ARRAY_BUFFER, 0);
+	free(v);
+	for (int i = 0; i < 256 * 256; i++) fill(bench_data + i * 4, 1, i, i >> 8, 128, 255);
+	for (int i = 0; i < 2; i++) {
+		bench_textures[i] = texture(GL_LINEAR, GL_REPEAT);
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 256, 256, 0, GL_RGBA, GL_UNSIGNED_BYTE, bench_data);
+		bench_targets[i] = target(&bench_target_textures[i], 256, GL_UNSIGNED_BYTE);
+	}
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
+int main(void) {
+	scePowerSetArmClockFrequency(444);
+	scePowerSetBusClockFrequency(222);
+	scePowerSetGpuClockFrequency(222);
+	scePowerSetGpuXbarClockFrequency(166);
+	sceIoMkdir("ux0:data", 0777);
+	sceIoMkdir(FOLDER, 0777);
+	sceIoRemove(FOLDER "/log.txt");
+	say("ready\n");
+	// Nothing is drawn as long as this file exists, so that a debugger can attach first
+	SceIoStat st;
+	while (sceIoGetstat(FOLDER "/wait", &st) >= 0) sceKernelDelayThread(200 * 1000);
+
+	vglInitExtended(0, WIDTH, HEIGHT, 8 * 1024 * 1024, SCE_GXM_MULTISAMPLE_NONE);
+	vglWaitVblankStart(GL_FALSE);
+	color = program("color");
+	tex = program("tex");
+	cube = program("cube");
+	uniforms = program("uniforms");
+	heavy = program("heavy");
+	say("loaded, GL error 0x%x\n", glGetError());
+
+#define SCENE(name) run_scene(#name, scene_##name)
+	int only_bench = sceIoGetstat(FOLDER "/bench", &st) >= 0;
+	if (only_bench) goto speed;
+	SCENE(clear);
+	SCENE(primitives);
+	SCENE(indices);
+	SCENE(attributes);
+	SCENE(depth);
+	SCENE(stencil);
+	SCENE(blend);
+	SCENE(cull);
+	SCENE(formats);
+	SCENE(sampling);
+	SCENE(cube);
+	SCENE(framebuffer);
+	SCENE(half_float);
+	SCENE(uniforms);
+	SCENE(updates);
+	SCENE(copy);
+
+speed:
+	prepare_bench();
+#define BENCH(name) run_bench(#name, bench_##name)
+	BENCH(small_draws);
+	BENCH(uniforms);
+	BENCH(binds);
+	BENCH(big_draw);
+	BENCH(overdraw);
+	BENCH(shader);
+	BENCH(framebuffers);
+	BENCH(buffer_updates);
+	BENCH(texture_uploads);
+	BENCH(copy);
+
+	if (only_bench) goto end;
+	run_stress("buffers", stress_buffers, 2000, 20);
+	run_stress("textures", stress_textures, 1000, 10);
+	run_stress("framebuffers", stress_framebuffers, 200, 2);
+	run_stress("programs", stress_programs, 200, 4);
+
+end:
+	say("done: %d checks, %d wrong\n", checks, wrong);
+	for (;;) { // The PC ends the app
+		glClear(GL_COLOR_BUFFER_BIT);
+		vglSwapBuffers(GL_FALSE);
+		sceKernelDelayThread(16 * 1000);
+	}
+}

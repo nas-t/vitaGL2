@@ -594,7 +594,7 @@ void vglWaitVblankStart(GLboolean enable) {
 
 size_t vglMemFree(vglMemType type) {
 #ifndef SKIP_ERROR_HANDLING
-	if (type >= VGL_MEM_ALL) {
+	if (type > VGL_MEM_ALL) {
 		return 0;
 	}
 #endif
@@ -603,7 +603,7 @@ size_t vglMemFree(vglMemType type) {
 
 size_t vglMemTotal(vglMemType type) {
 #ifndef SKIP_ERROR_HANDLING
-	if (type >= VGL_MEM_ALL) {
+	if (type > VGL_MEM_ALL) {
 		return 0;
 	}
 #endif

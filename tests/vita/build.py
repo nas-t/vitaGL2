@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""Builds the tests for the Vita twice: build/vita/original.vpk and build/vita/vitagl2.vpk
+
+VITASDK names the SDK, VITA_SHADERC the shader compiler (commit 05d1e7f or newer). The original vitaGL comes from the
+history of this repository.
+"""
+import io
+import os
+import subprocess
+import sys
+import tarfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent.parent
+OUT = ROOT / "build" / "vita"
+ORIGINAL = "0346b5f"  # the revision of vitaGL that vitaGL2 started from
+sys.path.insert(0, str(ROOT / "tools"))
+import build  # noqa: E402
+
+LIBS = """vitaGL stdc++ c SceCommonDialog_stub m SceGxm_stub SceDisplay_stub SceAppMgr_stub mathneon vitashark
+ScePower_stub SceShaccCgExt taihen_stub SceShaccCg_stub SceKernelDmacMgr_stub""".split()
+
+
+def run(*line):
+    r = subprocess.run([str(x) for x in line], env=build.environment(OUT), capture_output=True, text=True, errors="replace")
+    if r.returncode:
+        sys.exit(r.stdout + r.stderr)
+
+
+def shaders(out):
+    compiler = os.environ.get("VITA_SHADERC") or sys.exit("VITA_SHADERC is not set")
+    out.mkdir(parents=True, exist_ok=True)
+    for f in sorted((HERE / "shaders").iterdir()):
+        other = f.with_suffix(".frag" if f.suffix == ".vert" else ".vert")
+        run(compiler, "--es100", "--pair", other, f, "-o", out / (f.name + ".gxp"))
+    return sorted(out.glob("*.gxp"))
+
+
+def app(name, root, files):
+    out = OUT / name
+    build.ROOT = root
+    if build.build([], out=out / "lib")[1]:
+        sys.exit(1)
+    bin = Path(build.tool("gcc")).parent
+    run(build.tool("gcc"), "-O2", "-std=gnu11", "-Wall", "-Wl,-q", "-I" + str(root / "source"), HERE / "main.c", "-L" + str(out / "lib"),
+        *("-l" + x for x in LIBS), "-o", out / "test.elf")
+    run(bin / "vita-elf-create", out / "test.elf", out / "test.velf")
+    run(bin / "vita-make-fself", out / "test.velf", out / "eboot.bin")
+    run(bin / "vita-mksfoex", "-s", "TITLE_ID=VGL2TESTS", "vitaGL2 Tests", out / "param.sfo")
+    run(bin / "vita-pack-vpk", "-s", out / "param.sfo", "-b", out / "eboot.bin", *(x for f in files for x in ("-a", f"{f}=shaders/{f.name}")), OUT / f"{name}.vpk")
+    print(OUT / f"{name}.vpk")
+
+
+def main(names=("original", "vitagl2")):
+    files = shaders(OUT / "shaders")
+    if "original" in names:
+        old = OUT / "original-source"
+        if not old.exists():
+            data = subprocess.run(["git", "archive", ORIGINAL, "source", "Makefile"], cwd=ROOT, check=True, capture_output=True).stdout
+            tarfile.open(fileobj=io.BytesIO(data)).extractall(old, filter="data")
+        app("original", old, files)
+    if "vitagl2" in names:
+        app("vitagl2", ROOT, files)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:] or ("original", "vitagl2"))
