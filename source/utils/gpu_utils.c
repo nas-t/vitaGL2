@@ -814,6 +814,57 @@ void gpu_alloc_compressed_texture(int32_t mip_level, uint32_t w, uint32_t h, Sce
 	}
 }
 
+uint32_t gpu_get_mipchain_size(uint32_t w, uint32_t h, uint32_t bpp) {
+	w = nearest_po2(w);
+	h = nearest_po2(h);
+	uint32_t size = MAX(w, 8) * h * bpp;
+	while (w > 1 || h > 1) {
+		w = MAX(w / 2, 1);
+		h = MAX(h / 2, 1);
+		size += MAX(w, 8) * h * bpp;
+	}
+	return size;
+}
+
+GLboolean gpu_alloc_mip_level(int level, texture *tex) {
+	if (tex->status != TEX_VALID) {
+		return GL_FALSE;
+	}
+	uint32_t w, h;
+	vglGetTexSizes(&tex->gxm_tex, &w, &h);
+	if ((MAX(nearest_po2(w), nearest_po2(h)) >> level) == 0) {
+		return GL_FALSE;
+	}
+	if (level < tex->mip_count) {
+		return GL_TRUE;
+	}
+
+	// Textures with more than one level always have memory for all of them
+	if (tex->mip_count <= 1) {
+		uint32_t bpp = tex_format_to_bytespp(vglGetTexFormat(&tex->gxm_tex));
+		uint32_t size = gpu_get_mipchain_size(w, h, bpp);
+		uint32_t base_size = VGL_ALIGN(w, 8) * h * bpp;
+		uint8_t *texture_data = (uint8_t *)gpu_alloc_mapped_for_gpu(size);
+		if (!texture_data) {
+			return GL_FALSE;
+		}
+		vgl_fast_memcpy(texture_data, tex->data, base_size);
+		vgl_memset(texture_data + base_size, 0, size - base_size);
+		gpu_free_texture_data(tex);
+		sceGxmTextureSetData(&tex->gxm_tex, texture_data);
+		tex->data = texture_data;
+		tex->status = TEX_VALID;
+#ifndef TEXTURES_SPEEDHACK
+		tex->last_frame = OBJ_NOT_USED;
+#endif
+#ifdef HAVE_TEX_CACHE
+		mark_as_cacheable(tex)
+#endif
+	}
+	tex->mip_count = level + 1;
+	return GL_TRUE;
+}
+
 void gpu_alloc_mipmaps(int level, texture *tex) {
 	// Getting current mipmap count in passed texture
 	int count = tex->mip_count - 1;
@@ -859,6 +910,7 @@ void gpu_alloc_mipmaps(int level, texture *tex) {
 
 		// Calculating needed sceGxmTransfer format for the downscale process
 		SceGxmTransferFormat fmt = tex_format_to_transfer(format);
+		size = MAX(size, gpu_get_mipchain_size(orig_w, orig_h, bpp));
 
 		// Reallocating texture with full mipchain size
 		void *texture_data = count <= 0 ? vgl_realloc(tex->data, size) : tex->data;

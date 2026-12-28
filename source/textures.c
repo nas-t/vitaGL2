@@ -602,6 +602,8 @@ static inline __attribute__((always_inline)) void _glTexImage2D_CubeIMPL(texture
 	}
 }
 
+static void upload_mip_level(texture *tex, GLint level, GLsizei width, GLsizei height, GLenum format, GLenum type, const GLvoid *data);
+
 static inline __attribute__((always_inline)) void _glTexImage2D_FlatIMPL(texture *tex, GLint level, GLint internalFormat, GLsizei width, GLsizei height, GLenum format, GLenum type, const GLvoid *data) {
 	SceGxmTextureFormat tex_format;
 	uint8_t data_bpp = 0;
@@ -954,7 +956,13 @@ static inline __attribute__((always_inline)) void _glTexImage2D_FlatIMPL(texture
 			}
 		}
 	} else if (tex->write_cb) {
-		gpu_alloc_mipmaps(level, tex);
+		if (!gpu_alloc_mip_level(level, tex)) {
+			vgl_log("%s:%d %s: Mipmap level %d can't be added to this texture.\n", __FILE__, __LINE__, __func__, level);
+			return;
+		}
+		if (data) {
+			upload_mip_level(tex, level, width, height, format, type, data);
+		}
 	} else {
 		gpu_alloc_compressed_texture(level, width, height, tex_format, 0, data, tex, data_bpp, GL_TRUE);
 	}
@@ -1027,13 +1035,13 @@ static inline __attribute__((always_inline)) void _glTexSubImage2D(texture *tex,
 			for (int j = 0; j < tex->mip_count; j++) {
 				jumps[j] = MAX(w, 8) * h * bpp;
 				w /= 2;
-				h /= 2;
+				h = MAX(h / 2, 1);
 				size += jumps[j];
 			}
 		} else {
 			size = orig_h * VGL_ALIGN(orig_w, 8) * bpp;
 		}
-		void *texture_data = gpu_alloc_mapped_for_gpu(size);
+		void *texture_data = gpu_alloc_mapped_for_gpu(tex->mip_count > 1 ? MAX(size, gpu_get_mipchain_size(orig_w, orig_h, bpp)) : size);
 		vgl_fast_memcpy(texture_data, tex->data, size);
 		gpu_free_texture_data(tex);
 		sceGxmTextureSetData(&tex->gxm_tex, texture_data);
@@ -1270,7 +1278,7 @@ static inline __attribute__((always_inline)) void _glTexSubImage2D(texture *tex,
 				for (int j = 0; j < level; j++) {
 					ptr += MAX(po2_w, 8) * _mip_h * bpp;
 					po2_w /= 2;
-					_mip_h /= 2;
+					_mip_h = MAX(_mip_h / 2, 1);
 				}
 			} else {
 				for (int j = 0; j < level; j++) {
@@ -1326,6 +1334,14 @@ static inline __attribute__((always_inline)) void _glTexSubImage2D(texture *tex,
 	default:
 		SET_GL_ERROR_WITH_VALUE(GL_INVALID_ENUM, target)
 	}
+}
+
+static void upload_mip_level(texture *tex, GLint level, GLsizei width, GLsizei height, GLenum format, GLenum type, const GLvoid *data) {
+#ifdef HAVE_UNPURE_TEXTURES
+	level += tex->mip_start; // _glTexSubImage2D subtracts it again
+#endif
+	sceGxmTransferFinish(); // glGenerateMipmap may still be writing
+	_glTexSubImage2D(tex, GL_TEXTURE_2D, level, 0, 0, width, height, format, type, data);
 }
 
 void _glCompressedTexImage2D(texture *tex, GLenum target, GLint level, GLenum internalFormat, GLsizei width, GLsizei height, GLint border, GLsizei imageSize, const void *data) {

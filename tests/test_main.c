@@ -386,6 +386,27 @@ static void half_float_texture(void) {
 	}
 }
 
+static void own_mipmap_levels(void) {
+	start();
+	GLuint t;
+	glGenTextures(1, &t);
+	glBindTexture(GL_TEXTURE_2D, t);
+	static unsigned char data[16 * 4 * 4];
+	for (int level = 0, w = 16, h = 4; level < 5; level++) { // Down to 1x1 although the height is 1 already at level 2
+		memset(data, level + 1, sizeof(data));
+		glTexImage2D(GL_TEXTURE_2D, level, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, data);
+		ERROR(GL_NO_ERROR);
+		w = w > 1 ? w / 2 : 1;
+		h = h > 1 ? h / 2 : 1;
+	}
+	const unsigned char *p = vglGetTexDataPointer(GL_TEXTURE_2D);
+	static const int sizes[5] = {16 * 4 * 4, 8 * 2 * 4, 8 * 4, 8 * 4, 8 * 4};
+	for (int level = 0; level < 5; level++) {
+		EQUAL(p[0], level + 1);
+		p += sizes[level];
+	}
+}
+
 static void renderbuffer_parameters(void) {
 	start();
 	GLuint r;
@@ -470,4 +491,4 @@ const test_case test_cases[] = {
 	T(link_without_shaders), T(info_log_is_terminated), T(link_again), T(source_can_be_replaced),
 	T(delete_program_frees_all), T(bad_names), T(program_binary), T(detach), T(link_with_other_shader),
 	T(read_uniforms), T(buffer_names), T(texture_parameters), T(renderbuffer_parameters), T(precision),
-	T(es100_shaders), T(half_float_texture), {0}};
+	T(es100_shaders), T(half_float_texture), T(own_mipmap_levels), {0}};

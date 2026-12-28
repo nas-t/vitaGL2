@@ -217,4 +217,10 @@ void gpu_free_palette(void *pal);
 // Generate mipmaps for a given texture
 void gpu_alloc_mipmaps(int level, texture *tex);
 
+// Size of all mipmap levels of a linear texture down to 1x1
+uint32_t gpu_get_mipchain_size(uint32_t w, uint32_t h, uint32_t bpp);
+
+// Makes room for a mipmap level whose content the application provides. Returns GL_FALSE if the texture can't have it
+GLboolean gpu_alloc_mip_level(int level, texture *tex);
+
 #endif
