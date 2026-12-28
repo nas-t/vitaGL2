@@ -4,8 +4,9 @@ The same program is built with the original vitaGL (`0346b5f`) and with vitaGL2.
 results against what OpenGL ES 2.0 defines, runs four stress tests and measures the speed. `run.py` then compares the
 pictures of both versions, and those of vitaGL2 with the ones in `expected`. All shaders are compiled on the PC.
 
-34 more checks exist only in vitaGL2: the scenes `package` (6, [shader packages](../../docs/shader-package.md)) and `lifetime` (10,
-nothing is freed or read too early, see [architecture.md](../../docs/architecture.md)), and in `compressed` 18 for
+43 more checks exist only in vitaGL2: the scenes `package` (6, [shader packages](../../docs/shader-package.md)) and `lifetime` (10,
+nothing is freed or read too early, see [architecture.md](../../docs/architecture.md)) and `direct` (8, `vglDrawProgramDirect`
+between ordinary draws), a framebuffer in the display buffer after a change of the resolution (1), and in `compressed` 18 for
 `glCompressedTexSubImage2D`. All are right.
 
     python tests/vita/build.py

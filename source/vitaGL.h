@@ -1233,6 +1233,31 @@ void *vglAlloc(uint32_t size, vglMemType type);
 // Alloc temporary memory from vitaGL internal scratch pool. Allocation is extremely fast if NO_CIRCULAR_POOL is not used. Memory lifetime is guaranteed for 3 frames.
 void *vglAllocFromScratch(size_t size);
 
+// Direct drawing, for renderers with their own vertex memory and uniform data. Triangles, 16-bit indices, one
+// interleaved vertex stream and textures only in the fragment shader; sampler objects and uniform blocks are ignored.
+typedef struct {
+	const char *name; // As in the shader
+	uint8_t format; // SceGxmAttributeFormat
+	uint8_t components;
+	uint16_t offset;
+} vglVertexField;
+
+// Fixes the vertex layout of a linked program for vglDrawProgramDirect. An ordinary draw with the same program changes it.
+GLboolean vglProgramVertexLayout(GLuint prog, const vglVertexField *fields, int count, GLsizei stride);
+
+// Draws from memory that the GPU can read, without copying vertices or indices: they must stay until the GPU has
+// finished. The uniform data replaces the whole default uniform buffer of the stage. Textures, blending, depth and
+// so on come from the state of OpenGL.
+void vglDrawProgramDirect(GLuint prog, const void *vertices, const uint16_t *indices, GLsizei count, const void *vert_uniforms, GLsizei vert_size, const void *frag_uniforms, GLsizei frag_size);
+
+// Viewport of vglDrawProgramDirect in pixels, y from the top (a negative y_half is upright), depth 0 to 1
+void vglDirectViewport(float x_center, float x_half, float y_center, float y_half, float z_center, float z_half);
+
+// Until the next vglSwapBuffers the framebuffer draws right into the buffer that is shown next, which saves a copy.
+// GL_FALSE if it cannot: its texture must be linear, RGBA8 and as large as the display, without multisampling.
+// Do not also draw to framebuffer 0 in the same frame.
+GLboolean vglUseDisplayBuffer(GLuint framebuffer);
+
 // Overloads a buffer object with a pre-GPU mapped memory block with a copy-less action.
 void vglBufferData(GLenum target, const GLvoid *data);
 

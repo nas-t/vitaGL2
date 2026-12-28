@@ -559,6 +559,45 @@ static inline __attribute__((always_inline)) void scene_end(void) {
 #endif
 }
 
+static framebuffer *display_fb = NULL; // Draws right into the buffer that is shown next
+texture *vgl_display_tex = NULL; // Its texture
+static void *display_tex_data; // The texture's own memory
+
+GLboolean vglUseDisplayBuffer(GLuint id) {
+	framebuffer *fb = (framebuffer *)id;
+	vgl_release_display_buffer();
+	if (!fb || !fb->tex || system_app_mode || fb->width != DISPLAY_WIDTH || fb->height != DISPLAY_HEIGHT || msaa_mode != SCE_GXM_MULTISAMPLE_NONE ||
+		sceGxmTextureGetType(&fb->tex->gxm_tex) != SCE_GXM_TEXTURE_LINEAR || sceGxmColorSurfaceGetFormat(&fb->colorbuffer) != SCE_GXM_COLOR_FORMAT_A8B8G8R8 ||
+		sceGxmColorSurfaceGetStrideInPixels(&fb->colorbuffer) != DISPLAY_STRIDE) {
+		return GL_FALSE;
+	}
+	display_fb = fb;
+	vgl_display_tex = fb->tex;
+	display_tex_data = fb->tex->data;
+	fb->tex->data = gxm_color_surfaces_addr[gxm_back_buffer_index];
+	sceGxmTextureSetData(&fb->tex->gxm_tex, fb->tex->data);
+	sceGxmColorSurfaceSetData(&fb->colorbuffer, fb->tex->data);
+	fb->data = fb->tex->data;
+	dirty_framebuffer = GL_TRUE;
+	return GL_TRUE;
+}
+
+// Gives the texture its own memory back
+void vgl_release_display_buffer(void) {
+	if (!vgl_display_tex) {
+		return;
+	}
+	vgl_display_tex->data = display_tex_data;
+	sceGxmTextureSetData(&vgl_display_tex->gxm_tex, display_tex_data);
+	if (display_fb->tex == vgl_display_tex) {
+		sceGxmColorSurfaceSetData(&display_fb->colorbuffer, display_tex_data);
+		display_fb->data = display_tex_data;
+	}
+	display_fb = NULL;
+	vgl_display_tex = NULL;
+	dirty_framebuffer = GL_TRUE;
+}
+
 void scene_reset(void) {
 	scene_not_flushed = GL_TRUE;
 	
@@ -673,9 +712,9 @@ void scene_reset(void) {
 #ifdef RECYCLE_RENDERTARGETS
 			fbo_rt->last_frame = vgl_framecount;
 #endif
-			int r = sceGxmBeginScene(gxm_context, 0, fbo_rt->rt, NULL, NULL, NULL, &active_write_fb->colorbuffer, &active_write_fb->depthbuffer);
+			int r = sceGxmBeginScene(gxm_context, 0, fbo_rt->rt, NULL, NULL, active_write_fb == display_fb ? gxm_sync_objects[gxm_back_buffer_index] : NULL, &active_write_fb->colorbuffer, &active_write_fb->depthbuffer);
 #else
-			int r = sceGxmBeginScene(gxm_context, 0, active_write_fb->target, NULL, NULL, NULL, &active_write_fb->colorbuffer, &active_write_fb->depthbuffer);
+			int r = sceGxmBeginScene(gxm_context, 0, active_write_fb->target, NULL, NULL, active_write_fb == display_fb ? gxm_sync_objects[gxm_back_buffer_index] : NULL, &active_write_fb->colorbuffer, &active_write_fb->depthbuffer);
 #endif	
 #ifdef LOG_ERRORS
 			if (r) {
@@ -979,6 +1018,7 @@ void vglSwapBuffers(GLboolean has_commondialog) {
 #ifdef HAVE_CPU_TRACER
 		sceRazorCpuSync();
 #endif
+		vgl_release_display_buffer();
 		gxm_front_buffer_index = gxm_back_buffer_index;
 		gxm_back_buffer_index = (gxm_back_buffer_index + 1) % gxm_display_buffer_count;
 	}

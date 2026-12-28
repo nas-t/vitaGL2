@@ -155,6 +155,9 @@ GLboolean gpu_write_compressed_blocks(texture *tex, int face, int level, uint32_
 
 // Dealloc a texture data
 static inline __attribute__((always_inline)) void gpu_free_texture_data(texture *tex) {
+	if (tex == vgl_display_tex) {
+		vgl_release_display_buffer();
+	}
 	// Deallocating texture
 	if (tex->data != NULL) {
 #ifdef HAVE_TEX_CACHE

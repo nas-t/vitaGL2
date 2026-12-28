@@ -296,6 +296,9 @@ extern int NEW_DISPLAY_HEIGHT; // Requested new display height in pixels
 #include <psp2/sharedfb.h>
 #include <psp2/sysmodule.h>
 
+extern texture *vgl_display_tex; // Texture that lies in a display buffer, see vglUseDisplayBuffer
+void vgl_release_display_buffer(void);
+
 #include "utils/atitc_utils.h"
 #include "utils/eac_utils.h"
 #include "utils/etc1_utils.h"

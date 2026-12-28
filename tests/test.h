@@ -13,7 +13,7 @@ typedef struct {
 	int render_targets; /* that exist */
 	int events; /* number of letters in log */
 	char log[256]; /* Begin and End of scenes, Finish, display queue: Swap and Q for finish, transfers: Copy, Downscale and t for finish */
-	const void *vertex_uniforms, *fragment_uniforms, *vertex_buffer[16], *fragment_buffer[16];
+	const void *vertex_uniforms, *fragment_uniforms, *vertex_stream[16], *vertex_buffer[16], *fragment_buffer[16];
 } test_gxm_state;
 extern test_gxm_state test_gxm;
 

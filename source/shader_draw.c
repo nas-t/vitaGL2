@@ -1341,3 +1341,83 @@ void _vglDrawObjects_CustomShadersIMPL() {
 #endif
 }
 #endif
+
+GLboolean vglProgramVertexLayout(GLuint prog, const vglVertexField *fields, int count, GLsizei stride) {
+	program *p = &vgl_progs[prog - 1];
+	SceGxmVertexAttribute attributes[VERTEX_ATTRIBS_NUM];
+	SceGxmVertexStream stream = {(unsigned short)stride, SCE_GXM_INDEX_SOURCE_INDEX_16BIT};
+	int n = 0;
+	for (int i = 0; i < count; i++) {
+		const SceGxmProgramParameter *param = backend_program_find_parameter_by_name(p->vshader->prog, fields[i].name);
+		if (!param) {
+			continue; // The compiler has removed it
+		}
+		if (n == VERTEX_ATTRIBS_NUM) {
+			return GL_FALSE;
+		}
+		attributes[n].streamIndex = 0;
+		attributes[n].offset = fields[i].offset;
+		attributes[n].format = fields[i].format;
+		attributes[n].componentCount = fields[i].components;
+		attributes[n].regIndex = backend_param_resource_index(param);
+		n++;
+	}
+	p->vprog = NULL;
+	patch_vertex_program(p->vshader->id, attributes, n, &stream, 1, &p->vprog);
+	return p->vprog != NULL;
+}
+
+static float direct_viewport[6];
+
+void vglDirectViewport(float x_center, float x_half, float y_center, float y_half, float z_center, float z_half) {
+	THREAD_SAFE()
+
+	direct_viewport[0] = x_center;
+	direct_viewport[1] = x_half;
+	direct_viewport[2] = y_center;
+	direct_viewport[3] = y_half;
+	direct_viewport[4] = z_center;
+	direct_viewport[5] = z_half;
+}
+
+void vglDrawProgramDirect(GLuint prog, const void *vertices, const uint16_t *indices, GLsizei count, const void *vert_uniforms, GLsizei vert_size, const void *frag_uniforms, GLsizei frag_size) {
+	THREAD_SAFE()
+
+	if (count < 3 || no_polygons_mode) {
+		return;
+	}
+	scene_reset();
+	program *p = &vgl_progs[prog - 1];
+	setup_frag_program();
+	backend_set_vertex_program(p->vprog);
+
+	for (int i = 0; i < p->max_frag_texunit_idx; i++) {
+		if (p->frag_texunits[i]) {
+			uint8_t tex_type = p->frag_texunits[i]->type == UNIFORM_CUBE_SAMPLER ? 2 : vgl_tex2d_override;
+			texture *tex = &texture_slots[texture_units[(int)p->frag_texunits[i]->sampler_index].tex_id[tex_type]];
+#ifdef HAVE_TEX_CACHE
+			restore_tex_cache(tex);
+#endif
+#ifndef TEXTURES_SPEEDHACK
+			tex->last_frame = vgl_framecount;
+#endif
+			SceGxmTexture tmp_tex;
+			backend_set_fragment_texture(i, vglGetShaderTexture(&tex->gxm_tex, &tmp_tex));
+		}
+	}
+
+	if (p->vshader->unif_buf_size) {
+		void *buffer = vglReserveVertexUniformBuffer(p->vshader->unif_buf_size);
+		vgl_fast_memcpy(buffer, vert_uniforms, vert_size < p->vshader->unif_buf_size ? vert_size : p->vshader->unif_buf_size);
+	}
+	if (p->fshader->unif_buf_size) {
+		void *buffer = vglReserveFragmentUniformBuffer(p->fshader->unif_buf_size);
+		vgl_fast_memcpy(buffer, frag_uniforms, frag_size < p->fshader->unif_buf_size ? frag_size : p->fshader->unif_buf_size);
+	}
+	dirty_shader_vert_unifs = dirty_shader_frag_unifs = GL_TRUE; // For the next ordinary draw
+
+	backend_set_viewport(direct_viewport[0], direct_viewport[1], direct_viewport[2], direct_viewport[3], direct_viewport[4], direct_viewport[5]);
+	backend_set_vertex_stream(0, vertices);
+	backend_draw(SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16, indices, count - count % 3);
+	backend_set_viewport(x_port, x_scale, y_port, y_scale, z_port, z_scale); // The one of glViewport
+}

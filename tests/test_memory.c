@@ -412,10 +412,72 @@ static void new_resolution(void) {
 	swap(FRAMES);
 }
 
+/* The display buffer is only borrowed: the texture gets its own memory back, also if it is deleted before the swap */
+static void framebuffer_in_display_buffer(void) {
+	start();
+	int blocks = test_live_blocks;
+	size_t before = space();
+	GLuint small = texture(64), t;
+	GLuint fs = target(small), f;
+	EQUAL(vglUseDisplayBuffer(fs), GL_FALSE);
+	glGenTextures(1, &t);
+	glBindTexture(GL_TEXTURE_2D, t);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 960, 544, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+	f = target(t);
+	void *own = vglGetTexDataPointer(GL_TEXTURE_2D), *shown[2];
+	for (int i = 0; i < 2; i++) {
+		EQUAL(vglUseDisplayBuffer(f), GL_TRUE);
+		shown[i] = vglGetTexDataPointer(GL_TEXTURE_2D);
+		CHECK(shown[i] != own);
+		glClear(GL_COLOR_BUFFER_BIT);
+		swap(1);
+		CHECK(vglGetTexDataPointer(GL_TEXTURE_2D) == own);
+	}
+	CHECK(shown[0] != shown[1]);
+	EQUAL(vglUseDisplayBuffer(f), GL_TRUE);
+	glClear(GL_COLOR_BUFFER_BIT);
+	glDeleteTextures(1, &t);
+	glDeleteFramebuffers(1, &f);
+	glDeleteTextures(1, &small);
+	glDeleteFramebuffers(1, &fs);
+	swap(FRAMES + 1);
+	EQUAL(test_live_blocks, blocks);
+	EQUAL(space(), before);
+	ERROR(GL_NO_ERROR);
+}
+
+static void direct_drawing(void) {
+	start();
+	GLuint p = program(), b = buffer(96);
+	static const vglVertexField fields[] = {{"aPos", SCE_GXM_ATTRIBUTE_FORMAT_F32, 4, 0}, {"aUv", SCE_GXM_ATTRIBUTE_FORMAT_F32, 2, 16}, {"not there", SCE_GXM_ATTRIBUTE_FORMAT_F32, 2, 16}};
+	EQUAL(vglProgramVertexLayout(p, fields, 3, 24), GL_TRUE);
+	GLuint t = texture(8);
+	float *v = vglAlloc(96, VGL_MEM_RAM), uniforms[2][32];
+	uint16_t *i = vglAlloc(12, VGL_MEM_RAM);
+	for (int k = 0; k < 32; k++) uniforms[0][k] = k, uniforms[1][k] = 100 + k;
+	vglDirectViewport(480, 480, 272, -272, 0.5f, 0.5f);
+	int draws = test_gxm.draws;
+	vglDrawProgramDirect(p, v, i, 7, uniforms[0], sizeof(uniforms[0]), uniforms[1], sizeof(uniforms[1]));
+	EQUAL(test_gxm.draws, draws + 1);
+	EQUAL(test_gxm.indices, 6);
+	CHECK(test_gxm.vertex_stream[0] == v);
+	EQUAL(((const float *)test_gxm.vertex_uniforms)[3], 3);
+	vglDrawProgramDirect(p, v, i, 2, uniforms[0], sizeof(uniforms[0]), uniforms[1], sizeof(uniforms[1]));
+	EQUAL(test_gxm.draws, draws + 1);
+	/* an ordinary draw brings its own data again */
+	glUseProgram(p);
+	glUniform1f(glGetUniformLocation(p, "uScale"), 7);
+	point_to(b);
+	draw();
+	CHECK(test_gxm.vertex_stream[0] != v);
+	CHECK(((const float *)test_gxm.vertex_uniforms)[3] != 3);
+	glDeleteTextures(1, &t);
+}
+
 #define T(x) {#x, x}
 const test_case memory_cases[] = {
 	T(heap_realloc), T(many_deletions), T(deletion_of_nothing), T(many_render_targets), T(framebuffer_deleted_twice),
 	T(waits_for_display_buffers), T(display_buffer_count), T(unmapped_buffer_stays_in_use), T(mapped_for_writing), T(buffer_without_memory),
 	T(deleted_buffer_in_vertex_array), T(deleted_vertex_array_lets_go), T(buffer_deleted_twice), T(read_after_other_scene), T(mipmaps_of_rendered_texture),
 	T(mipmaps_of_drawn_texture), T(deletion_waits_for_transfer), T(program_deleted_in_scene), T(program_replaced_in_scene),
-	T(queries), T(new_resolution), {0}};
+	T(queries), T(new_resolution), T(framebuffer_in_display_buffer), T(direct_drawing), {0}};

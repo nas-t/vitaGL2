@@ -186,6 +186,10 @@ int sceGxmTransferCopy(uint32_t w, uint32_t h, uint32_t key, uint32_t mask, SceG
 int sceGxmTransferDownscale(SceGxmTransferFormat sf, const void *s, unsigned int sx, unsigned int sy, unsigned int sw, unsigned int sh, int ss, SceGxmTransferFormat df, void *d, unsigned int dx, unsigned int dy, int ds, SceGxmSyncObject *o, unsigned int flags, const SceGxmNotification *n) { event('D'); return 0; }
 int sceGxmColorSurfaceInit(SceGxmColorSurface *s, SceGxmColorFormat f, SceGxmColorSurfaceType t, SceGxmColorSurfaceScaleMode m, SceGxmOutputRegisterSize r, unsigned int w, unsigned int h, unsigned int stride, void *data) { *(void **)s = data; return 0; }
 void *sceGxmColorSurfaceGetData(const SceGxmColorSurface *s) { return *(void **)s; }
+int sceGxmColorSurfaceSetData(SceGxmColorSurface *s, void *data) { *(void **)s = data; return 0; }
+SceGxmTextureType sceGxmTextureGetType(const SceGxmTexture *t) { return SCE_GXM_TEXTURE_LINEAR; }
+SceGxmColorFormat sceGxmColorSurfaceGetFormat(const SceGxmColorSurface *s) { return SCE_GXM_COLOR_FORMAT_A8B8G8R8; }
+unsigned int sceGxmColorSurfaceGetStrideInPixels(const SceGxmColorSurface *s) { return 960; }
 
 struct SceGxmRegisteredProgram { const SceGxmProgram *program; };
 int sceGxmShaderPatcherRegisterProgram(SceGxmShaderPatcher *s, const SceGxmProgram *program, SceGxmShaderPatcherId *id) {
@@ -213,6 +217,7 @@ int sceGxmSetVertexDefaultUniformBuffer(SceGxmContext *c, const void *p) { test_
 int sceGxmSetFragmentDefaultUniformBuffer(SceGxmContext *c, const void *p) { test_gxm.fragment_uniforms = p; return 0; }
 int sceGxmReserveVertexDefaultUniformBuffer(SceGxmContext *c, void **p) { *p = take(1024, 16); test_gxm.vertex_uniforms = *p; return 0; }
 int sceGxmReserveFragmentDefaultUniformBuffer(SceGxmContext *c, void **p) { *p = take(1024, 16); test_gxm.fragment_uniforms = *p; return 0; }
+int sceGxmSetVertexStream(SceGxmContext *c, unsigned int i, const void *p) { test_gxm.vertex_stream[i] = p; return 0; }
 int sceGxmSetVertexUniformBuffer(SceGxmContext *c, unsigned int i, const void *p) { test_gxm.vertex_buffer[i] = p; return 0; }
 int sceGxmSetFragmentUniformBuffer(SceGxmContext *c, unsigned int i, const void *p) { test_gxm.fragment_buffer[i] = p; return 0; }
 int sceGxmDraw(SceGxmContext *c, SceGxmPrimitiveType p, SceGxmIndexFormat f, const void *i, unsigned int n) { test_gxm.draws++; test_gxm.indices = n; return 0; }

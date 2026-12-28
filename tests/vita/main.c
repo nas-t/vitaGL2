@@ -786,6 +786,99 @@ static void scene_lifetime(void) {
 }
 #endif
 
+#ifdef GL_PROGRAM_PACKAGE_VGL
+static void direct_viewport(void) { // The current cell
+	vglDirectViewport(cell % COLUMNS * CELL_W + CELL_W / 2, CELL_W / 2 - 2, HEIGHT - (cell / COLUMNS * CELL_H + CELL_H / 2), -(CELL_H / 2 - 2), 0.5f, 0.5f);
+}
+
+static void direct(prog *p, float x0, float x1, float z, float r, float g, float b, const float *tint) {
+	vertex *v = vglAllocFromScratch(4 * sizeof(vertex));
+	uint16_t *n = vglAllocFromScratch(6 * sizeof(uint16_t));
+	for (int i = 0; i < 4; i++) v[i] = (vertex){i & 1 ? x1 : x0, i & 2 ? 1 : -1, z, 1, {r, g, b, 1}};
+	for (int i = 0; i < 6; i++) n[i] = (uint8_t[]){0, 1, 2, 2, 1, 3}[i];
+	vglDrawProgramDirect(p->id, v, n, 6, identity, sizeof(identity), tint, tint ? 16 : 0);
+}
+
+// vglDrawProgramDirect between ordinary draws
+static void scene_direct(void) {
+	static const vglVertexField fields[] = {{"position", SCE_GXM_ATTRIBUTE_FORMAT_F32, 4, 0}, {"color", SCE_GXM_ATTRIBUTE_FORMAT_F32, 4, 16}};
+	static const float half[4] = {0.5f, 1, 1, 1};
+	prog p = program("color"), q = program("tex");
+	int ok = vglProgramVertexLayout(p.id, fields, 2, sizeof(vertex)) && vglProgramVertexLayout(q.id, fields, 2, sizeof(vertex));
+	glUseProgram(color.id);
+	next_cell(), full(0, ok, 0, 1), expect("vertex layouts", 0, 255, 0, 2);
+	if (!ok) return;
+	next_cell(), direct_viewport(), direct(&p, -1, 1, 0, 1, 0.5f, 0, NULL), expect("direct draw", 255, 128, 0, 2);
+	next_cell(), full(0, 0, 1, 1), expect("ordinary draw behind it", 0, 0, 255, 2);
+	next_cell(), direct_viewport(), full(1, 0, 0, 1);
+	glEnable(GL_BLEND);
+	glBlendFunc(GL_ONE, GL_ONE);
+	direct(&p, -1, 1, 0, 0, 1, 0, NULL), expect("blending", 255, 255, 0, 2);
+	glDisable(GL_BLEND);
+	next_cell(), direct_viewport(), direct(&p, -1, 1, 0, 0, 1, 1, NULL), expect("without blending again", 0, 255, 255, 2);
+	glEnable(GL_DEPTH_TEST);
+	next_cell(), direct_viewport(), rect(-1, -1, 1, 1, -0.5f, 0, 1, 0, 1), direct(&p, -1, 1, 0.5f, 1, 0, 0, NULL), expect("depth test", 0, 255, 0, 2);
+	glDisable(GL_DEPTH_TEST);
+	next_cell(), direct_viewport(), full(0, 1, 0, 1);
+	glColorMask(GL_TRUE, GL_FALSE, GL_TRUE, GL_TRUE);
+	direct(&p, -1, 1, 0, 1, 0, 1, NULL), expect("color mask", 255, 255, 255, 2);
+	glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+	GLuint t = texture(GL_NEAREST, GL_CLAMP_TO_EDGE);
+	uint8_t data[8 * 8 * 4];
+	fill(data, 64, 255, 128, 255, 255);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 8, 8, 0, GL_RGBA, GL_UNSIGNED_BYTE, data);
+	next_cell(), direct_viewport(), direct(&q, -1, 1, 0, 0, 0, 0, half), expect("texture and uniform", 128, 128, 255, 3);
+	glDeleteTextures(1, &t);
+	glDeleteProgram(p.id);
+	glDeleteProgram(q.id);
+	glUseProgram(color.id);
+}
+
+static int red_or_green(int size) { // 1 red, 2 green, 0 anything else
+	uint8_t c[4] = {0};
+	glReadPixels(size / 2, size / 2, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, c);
+	return c[0] > 250 && c[1] < 5 ? 1 : c[0] < 5 && c[1] > 250 ? 2 : 0;
+}
+
+// Needs the full resolution, so it comes last
+static void check_display_buffer(void) {
+	GLuint t, f, small, fs;
+	fs = target(&small, 64, GL_UNSIGNED_BYTE);
+	int refused = !vglUseDisplayBuffer(fs);
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+	vglSwapResolution(960, 544);
+	vglSwapBuffers(GL_FALSE);
+	t = texture(GL_NEAREST, GL_CLAMP_TO_EDGE);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 960, 544, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+	glGenFramebuffers(1, &f);
+	glBindFramebuffer(GL_FRAMEBUFFER, f);
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t, 0);
+	glClearColor(1, 0, 0, 1);
+	glClear(GL_COLOR_BUFFER_BIT); // Into the texture's own memory
+	int own = red_or_green(500), shown = 1, back = 1;
+	glClearColor(0, 1, 0, 1);
+	for (int i = 0; i < 120; i++) {
+		glBindFramebuffer(GL_FRAMEBUFFER, f);
+		shown = vglUseDisplayBuffer(f) && shown;
+		glClear(GL_COLOR_BUFFER_BIT);
+		if (i % 40 == 0) shown = red_or_green(500) == 2 && shown;
+		vglSwapBuffers(GL_FALSE);
+		if (i % 40 == 0) back = red_or_green(500) == 1 && back;
+	}
+	vglUseDisplayBuffer(f);
+	glClear(GL_COLOR_BUFFER_BIT);
+	glDeleteTextures(1, &t); // While it lies in the display buffer
+	glDeleteFramebuffers(1, &f);
+	glDeleteTextures(1, &small);
+	glDeleteFramebuffers(1, &fs);
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+	for (int i = 0; i < 10; i++) vglSwapBuffers(GL_FALSE);
+	int right = refused && own == 1 && shown && back && glGetError() == GL_NO_ERROR;
+	checks++, wrong += !right;
+	say("display buffer: %s (refused %d, own %d, shown %d, back %d)\n", right ? "right" : "WRONG", refused, own, shown, back);
+}
+#endif
+
 // Changes between two draws of one frame must not reach the first draw
 // One block of 4 x 4 texels in one color: 0 red, 1 green, 2 blue, 3 yellow. Returns its size
 static int solid_block(GLenum format, int c, uint8_t *p) {
@@ -1261,6 +1354,7 @@ int main(void) {
 #ifdef GL_PROGRAM_PACKAGE_VGL
 	SCENE(package);
 	SCENE(lifetime);
+	SCENE(direct);
 #endif
 
 speed:
@@ -1283,6 +1377,9 @@ speed:
 	run_stress("framebuffers", stress_framebuffers, 200, 2);
 	run_stress("programs", stress_programs, 200, 4);
 
+#ifdef GL_PROGRAM_PACKAGE_VGL
+	check_display_buffer();
+#endif
 end:
 	say("done: %d checks, %d wrong\n", checks, wrong);
 	for (;;) { // The PC ends the app
