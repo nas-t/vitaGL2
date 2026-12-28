@@ -3064,24 +3064,12 @@ GLint glGetUniformLocation(GLuint prog, const GLchar *name) {
 	// Grabbing passed program
 	program *p = &progs[prog - 1];
 
-	// texture, sampler and matrix are reserved keywords in CG but are not in GLSL
-	if (!strcmp(name, "texture")) {
-		name = "vgl_tex";
-	} else if (!strcmp(name, "Texture")) {
-		name = "Vgl_tex";
-	} else if (!strcmp(name, "matrix")) {
-		name = "_matrix";
-	} else if (!strcmp(name, "Matrix")) {
-		name = "_Matrix";
-	} else if (!strcmp(name, "sampler")) {
-		name = "_sampler";
-	}
-
 #ifdef STRICT_UNIFORMS_COMPLIANCE
 	int index = 0;
 	char tmp[64];
 	char *start = strstr(name, "[");
-	if (start) {
+	// Members of structs have names like lights[0].color
+	if (start && !sceGxmProgramFindParameterByName(p->vshader->prog, name) && !sceGxmProgramFindParameterByName(p->fshader->prog, name)) {
 		strcpy(tmp, name);
 		start = tmp + (start - name);
 		name = tmp;
@@ -3092,6 +3080,24 @@ GLint glGetUniformLocation(GLuint prog, const GLchar *name) {
 
 	uniform_location ret;
 #endif
+
+	// texture, sampler and matrix are reserved keywords in CG but are not in GLSL. GXPs of other compilers may use them
+	const char *cg_name = NULL;
+	if (!strcmp(name, "texture")) {
+		cg_name = "vgl_tex";
+	} else if (!strcmp(name, "Texture")) {
+		cg_name = "Vgl_tex";
+	} else if (!strcmp(name, "matrix")) {
+		cg_name = "_matrix";
+	} else if (!strcmp(name, "Matrix")) {
+		cg_name = "_Matrix";
+	} else if (!strcmp(name, "sampler")) {
+		cg_name = "_sampler";
+	}
+	if (cg_name && !sceGxmProgramFindParameterByName(p->vshader->prog, name) && !sceGxmProgramFindParameterByName(p->fshader->prog, name)) {
+		name = cg_name;
+	}
+
 	// Checking if parameter is a vertex or fragment related one
 	uniform *j;
 	uint32_t cnt;
