@@ -875,8 +875,7 @@ uint8_t reload_ffp_shaders(SceGxmVertexAttribute *attrs, SceGxmVertexStream *str
 		if (vert_shader_cache_size < SHADER_CACHE_SIZE) {
 			vert_shader_cache_size++;
 		} else {
-			vglVertexProgramCacheInvalidate(vert_shader_cache[vert_shader_cache_idx].id);
-			vgl_free(vert_shader_cache[vert_shader_cache_idx].prog);
+			retire_program(vert_shader_cache[vert_shader_cache_idx].id, vert_shader_cache[vert_shader_cache_idx].prog);
 			vgl_free(vert_shader_cache[vert_shader_cache_idx].unif_buf);
 		}
 		vert_shader_cache[vert_shader_cache_idx].mask.raw = vert_shader_mask;
@@ -1168,8 +1167,7 @@ uint8_t reload_ffp_shaders(SceGxmVertexAttribute *attrs, SceGxmVertexStream *str
 		if (frag_shader_cache_size < SHADER_CACHE_SIZE) {
 			frag_shader_cache_size++;
 		} else {
-			sceGxmShaderPatcherForceUnregisterProgram(gxm_shader_patcher, frag_shader_cache[frag_shader_cache_idx].id);
-			vgl_free(frag_shader_cache[frag_shader_cache_idx].prog);
+			retire_program(frag_shader_cache[frag_shader_cache_idx].id, frag_shader_cache[frag_shader_cache_idx].prog);
 			if (frag_shader_cache[frag_shader_cache_idx].unif_buf) {
 				vgl_free(frag_shader_cache[frag_shader_cache_idx].unif_buf);
 			}

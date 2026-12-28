@@ -826,6 +826,56 @@ void scene_reset(void) {
 	}
 }
 
+GLboolean is_scene_open(void) {
+	return needs_end_scene;
+}
+
+// Shaders of deleted programs. sceGxmShaderPatcher is not thread safe, so they cannot go to the garbage collector
+typedef struct retired_program {
+	struct retired_program *next;
+	SceGxmShaderPatcherId id;
+	const SceGxmProgram *prog;
+	uint32_t frame;
+} retired_program;
+static retired_program *retired_first = NULL, *retired_last = NULL;
+
+static void free_program(SceGxmShaderPatcherId id, const SceGxmProgram *prog) {
+	vglVertexProgramCacheInvalidate(id);
+	vgl_free((void *)prog);
+}
+
+void retire_program(SceGxmShaderPatcherId id, const SceGxmProgram *prog) {
+	// The open scene may use the shader, and sceGxmFinish does not wait for that one
+	retired_program *r = is_scene_open() ? (retired_program *)vglMalloc(sizeof(retired_program)) : NULL;
+	if (!r) {
+		sceGxmFinish(gxm_context);
+		free_program(id, prog);
+		return;
+	}
+	r->next = NULL;
+	r->id = id;
+	r->prog = prog;
+	r->frame = vgl_framecount;
+	if (retired_last) {
+		retired_last->next = r;
+	} else {
+		retired_first = r;
+	}
+	retired_last = r;
+}
+
+static void free_retired_programs(void) {
+	while (retired_first && vgl_framecount - retired_first->frame > FRAME_PURGE_FREQ) {
+		retired_program *r = retired_first;
+		retired_first = r->next;
+		if (!retired_first) {
+			retired_last = NULL;
+		}
+		free_program(r->id, r->prog);
+		vgl_free(r);
+	}
+}
+
 void finish_rendering_to(texture *tex) {
 	if (tex->target_frame == OBJ_NOT_USED || vgl_framecount - tex->target_frame > FRAME_PURGE_FREQ) {
 		return;
@@ -1110,6 +1160,8 @@ void vglSwapBuffers(GLboolean has_commondialog) {
 		init_display_color_surfaces(GL_TRUE);
 		NEW_DISPLAY_WIDTH = 0;
 	}
+
+	free_retired_programs();
 
 	// Starting garbage collector job
 #ifdef HAVE_SINGLE_THREADED_GC

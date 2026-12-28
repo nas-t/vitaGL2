@@ -606,8 +606,7 @@ void forget_uniform_buffer(uint32_t buffer) {
 void release_shader(shader *s) {
 	// Deallocating shader and unregistering it from sceGxmShaderPatcher
 	if (s->prog) {
-		vglVertexProgramCacheInvalidate(s->id);
-		vgl_free((void *)s->prog);
+		retire_program(s->id, s->prog);
 		while (s->mat) {
 			matrix_uniform *m = (matrix_uniform *)s->mat->chain;
 			vgl_free(s->mat);
@@ -2591,7 +2590,6 @@ void glProgramBinary(GLuint prog, GLenum binaryFormat, const void *binary, GLsiz
 
 	// The binary takes the place of everything the program had before
 	if (p->status == PROG_LINKED) {
-		sceGxmFinish(gxm_context);
 		release_link_data(p);
 		p->status = PROG_UNLINKED;
 	}
@@ -2629,8 +2627,7 @@ void glDeleteProgram(GLuint prog) {
 	// Grabbing passed program
 	GRAB_PROGRAM(p, prog)
 
-	// Releasing both vertex and fragment programs from sceGxmShaderPatcher
-	sceGxmFinish(gxm_context);
+	// Everything but the shaders themselves is only used by the CPU
 	release_link_data(p);
 	if (p->glsl_attr_map) {
 		vgl_free(p->glsl_attr_map);
@@ -2645,6 +2642,10 @@ void glDeleteProgram(GLuint prog) {
 	unref_shader(p->attached[0]);
 	unref_shader(p->attached[1]);
 	p->status = PROG_INVALID;
+	if (cur_program == prog) { // The next program may get the same name
+		dirty_shader_frag_unifs = GL_TRUE;
+		dirty_shader_vert_unifs = GL_TRUE;
+	}
 }
 
 void glGetProgramInfoLog(GLuint program_id, GLsizei maxLength, GLsizei *length, GLchar *infoLog) {
@@ -2779,7 +2780,6 @@ void glLinkProgram(GLuint progr) {
 
 	// From here on, the program uses the attached shaders
 	if (p->vshader != next[0] || p->fshader != next[1]) {
-		sceGxmFinish(gxm_context);
 		next[0]->ref_counter++;
 		next[1]->ref_counter++;
 		release_link_data(p);

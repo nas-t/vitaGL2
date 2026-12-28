@@ -1263,6 +1263,8 @@ void init_display_color_surfaces(GLboolean is_swap); // Creates color surfaces f
 void init_display_depth_stencil_surfaces(void); // Creates depth and stencil surfaces for the display
 void start_shader_patcher(void); // Creates a shader patcher instance
 void scene_reset(void); // Resets drawing scene if required
+GLboolean is_scene_open(void); // Is there a scene the GPU has not got yet?
+void retire_program(SceGxmShaderPatcherId id, const SceGxmProgram *prog); // Frees a shader as soon as the GPU does not run it anymore
 void finish_rendering_to(texture *tex); // Waits until everything that was drawn into a texture is there
 GLboolean start_shader_compiler(void); // Starts a shader compiler instance
 
