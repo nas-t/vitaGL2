@@ -1029,7 +1029,7 @@ static inline __attribute__((always_inline)) void _glTexSubImage2D(texture *tex,
 
 #ifndef TEXTURES_SPEEDHACK
 	// Copying the texture in a new mem location and dirtying old one
-	if (tex->last_frame != OBJ_NOT_USED && (vgl_framecount - tex->last_frame <= FRAME_PURGE_FREQ)) {
+	if (gpu_may_use(tex->last_frame)) {
 		uint32_t size;
 		if (tex->mip_count > 1) {
 			po2_w = nearest_po2(orig_w);
@@ -1348,7 +1348,7 @@ static void upload_mip_level(texture *tex, GLint level, GLsizei width, GLsizei h
 #ifdef HAVE_UNPURE_TEXTURES
 	level += tex->mip_start; // _glTexSubImage2D subtracts it again
 #endif
-	sceGxmTransferFinish(); // glGenerateMipmap may still be writing
+	wait_for_transfers(); // glGenerateMipmap may still be writing
 	_glTexSubImage2D(tex, GL_TEXTURE_2D, level, 0, 0, width, height, format, type, data);
 }
 

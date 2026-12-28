@@ -43,60 +43,6 @@ extern vglMemType VGL_MEM_MAIN; // Flag for VRAM usage for allocations
 #define SCE_KERNEL_MEMBLOCK_TYPE_USER_MAIN_CDIALOG_RW 0x0CA0D060
 #endif
 
-// Garbage collector related stuffs
-extern void *frame_purge_list[FRAME_PURGE_SLOTS][FRAME_PURGE_LIST_SIZE]; // Purge list for internal elements
-extern void *frame_rt_purge_list[FRAME_PURGE_SLOTS][FRAME_PURGE_RENDERTARGETS_LIST_SIZE]; // Purge list for rendertargets
-extern int frame_purge_idx; // Index for currently populatable purge list
-extern int frame_elem_purge_idx; // Index for currently populatable purge list element
-extern int frame_rt_purge_idx; // Index for currently populatable purge list rendertarget
-
-// Stores what does not fit in the list of the current frame anymore
-void purge_list_overflow(void *x, GLboolean is_rt);
-
-// Marks a pointer for deletion as soon as the GPU has finished the current frame
-static inline __attribute__((always_inline)) void mark_as_dirty(void *x) {
-	if (!x) { // Would end the list
-		return;
-	}
-	if (frame_elem_purge_idx < FRAME_PURGE_LIST_SIZE) {
-		frame_purge_list[frame_purge_idx][frame_elem_purge_idx++] = x;
-	} else {
-		purge_list_overflow(x, GL_FALSE);
-	}
-}
-
-// The same for a rendertarget
-static inline __attribute__((always_inline)) void purge_render_target(void *x) {
-	if (!x) {
-		return;
-	}
-	if (frame_rt_purge_idx < FRAME_PURGE_RENDERTARGETS_LIST_SIZE) {
-		frame_rt_purge_list[frame_purge_idx][frame_rt_purge_idx++] = x;
-	} else {
-		purge_list_overflow(x, GL_TRUE);
-	}
-}
-
-#ifdef HAVE_SHARED_RENDERTARGETS
-typedef struct {
-	SceGxmRenderTarget *rt;
-	int w;
-	int h;
-	int ref_count;
-	int max_refs;
-#ifdef HAVE_ACCURATE_MSAA
-	SceGxmMultisampleMode msaa_mode;
-#endif
-#ifdef RECYCLE_RENDERTARGETS
-	uint32_t last_frame;
-#endif
-} render_target;
-void __mark_rt_as_dirty(render_target *rt);
-#define mark_rt_as_dirty(x) __mark_rt_as_dirty((render_target *)x)
-#else
-#define mark_rt_as_dirty(x) purge_render_target(x)
-#endif
-
 void vgl_mem_init(size_t size_ram, size_t size_cdram, size_t size_phycont, size_t size_cdlg);
 void vgl_mem_term(void);
 size_t vgl_mem_get_free_space(vglMemType type);

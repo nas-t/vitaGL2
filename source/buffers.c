@@ -96,18 +96,34 @@ void reset_queries() {
 }
 
 // Frees a buffer object nobody uses anymore
-static void free_vbo(vbo *gpu_buf) {
+// Memory for the data of a buffer
+static void *alloc_storage(vbo *gpu_buf, uint32_t size) {
 #if defined(HAVE_SCRATCH_MEMORY) && !defined(DISABLE_CIRCULAR_POOL)
-	if (gpu_buf->ptr && !gpu_buf->scratch) {
-#else
-	if (gpu_buf->ptr) {
+	if (gpu_buf->scratch) {
+		return vgl_reserve_data_pool(size);
+	}
 #endif
-		if (gpu_buf->last_frame != OBJ_NOT_USED && (vgl_framecount - gpu_buf->last_frame <= FRAME_PURGE_FREQ)) {
+	return gpu_buf->alloc_func(size);
+}
+
+// Frees the data of a buffer, at once or when the GPU has read it
+static void release_storage(vbo *gpu_buf) {
+#if defined(HAVE_SCRATCH_MEMORY) && !defined(DISABLE_CIRCULAR_POOL)
+	if (gpu_buf->scratch) {
+		return; // Belongs to the circular pool
+	}
+#endif
+	if (gpu_buf->ptr) {
+		if (gpu_may_use(gpu_buf->last_frame)) {
 			mark_as_dirty(gpu_buf->ptr);
 		} else {
 			vgl_free(gpu_buf->ptr);
 		}
 	}
+}
+
+static void free_vbo(vbo *gpu_buf) {
+	release_storage(gpu_buf);
 	// Setting back to NULL just to prevent double free crashes
 	gpu_buf->ptr = NULL;
 	gpu_buf->magic = 0;
@@ -515,9 +531,9 @@ inline void glNamedBufferData(GLuint buffer, GLsizei size, const void *data, GLe
 		return;
 	}
 #endif
-#if defined(HAVE_SCRATCH_MEMORY) && !defined(DISABLE_CIRCULAR_POOL)
-	GLboolean was_scratch = gpu_buf->scratch;
-#endif
+
+	release_storage(gpu_buf); // Before the usage changes where the data belongs to
+
 	switch (usage) {
 	case GL_STREAM_DRAW:
 	case GL_STREAM_COPY:
@@ -543,26 +559,8 @@ inline void glNamedBufferData(GLuint buffer, GLsizei size, const void *data, GLe
 		break;
 	}
 
-	// Marking previous content for deletion or deleting it straight if unused
-#if defined(HAVE_SCRATCH_MEMORY) && !defined(DISABLE_CIRCULAR_POOL)
-	if (gpu_buf->ptr && !was_scratch) {
-#else
-	if (gpu_buf->ptr) {
-#endif
-		if (gpu_buf->last_frame != OBJ_NOT_USED && (vgl_framecount - gpu_buf->last_frame <= FRAME_PURGE_FREQ)) {
-			mark_as_dirty(gpu_buf->ptr);
-		} else {
-			vgl_free(gpu_buf->ptr);
-		}
-	}
-
 	// Allocating a new buffer
-#if defined(HAVE_SCRATCH_MEMORY) && !defined(DISABLE_CIRCULAR_POOL)
-	if (gpu_buf->scratch) {
-		gpu_buf->ptr = vgl_reserve_data_pool(size);
-	} else
-#endif
-		gpu_buf->ptr = gpu_buf->alloc_func(size);	
+	gpu_buf->ptr = alloc_storage(gpu_buf, size);
 
 #ifndef SKIP_ERROR_HANDLING
 	if (!gpu_buf->ptr) {
@@ -618,12 +616,8 @@ inline void glNamedBufferSubData(GLuint buffer, GLintptr offset, GLsizeiptr size
 
 #ifndef BUFFERS_SPEEDHACK
 	// Allocating a new buffer
-	if (gpu_buf->last_frame != OBJ_NOT_USED && (vgl_framecount - gpu_buf->last_frame <= FRAME_PURGE_FREQ)) {
-#if defined(HAVE_SCRATCH_MEMORY) && !defined(DISABLE_CIRCULAR_POOL)
-		uint8_t *ptr = gpu_buf->scratch ? vgl_reserve_data_pool(gpu_buf->size) : gpu_buf->alloc_func(gpu_buf->size);
-#else
-		uint8_t *ptr = gpu_buf->alloc_func(gpu_buf->size);
-#endif
+	if (gpu_may_use(gpu_buf->last_frame)) {
+		uint8_t *ptr = (uint8_t *)alloc_storage(gpu_buf, gpu_buf->size);
 
 #ifndef SKIP_ERROR_HANDLING
 		if (!ptr) {
@@ -641,12 +635,7 @@ inline void glNamedBufferSubData(GLuint buffer, GLintptr offset, GLsizeiptr size
 			vgl_memcpy(ptr + offset + size, (uint8_t *)gpu_buf->ptr + offset + size, gpu_buf->size - size - offset);
 		}
 
-		// Marking previous content for deletion
-#if defined(HAVE_SCRATCH_MEMORY) && !defined(DISABLE_CIRCULAR_POOL)
-		if (!gpu_buf->scratch)
-#endif
-			mark_as_dirty(gpu_buf->ptr);
-
+		release_storage(gpu_buf);
 		gpu_buf->ptr = ptr;
 		gpu_buf->last_frame = OBJ_NOT_USED;
 	} else
@@ -697,22 +686,15 @@ inline void *glMapNamedBuffer(GLuint buffer, GLenum access) {
 
 #ifndef BUFFERS_SPEEDHACK
 	// Allocating a new buffer if the GPU may still be reading the old one and the application wants to write
-	if (access != GL_READ_ONLY && gpu_buf->last_frame != OBJ_NOT_USED && (vgl_framecount - gpu_buf->last_frame <= FRAME_PURGE_FREQ)) {
-#if defined(HAVE_SCRATCH_MEMORY) && !defined(DISABLE_CIRCULAR_POOL)
-		uint8_t *ptr = gpu_buf->scratch ? vgl_reserve_data_pool(gpu_buf->size) : gpu_buf->alloc_func(gpu_buf->size);
-#else
-		uint8_t *ptr = gpu_buf->alloc_func(gpu_buf->size);
-#endif
+	if (access != GL_READ_ONLY && gpu_may_use(gpu_buf->last_frame)) {
+		uint8_t *ptr = (uint8_t *)alloc_storage(gpu_buf, gpu_buf->size);
 #ifndef SKIP_ERROR_HANDLING
 		if (!ptr) {
 			SET_GL_ERROR_WITH_RET(GL_OUT_OF_MEMORY, NULL)
 		}
 #endif
 		vgl_memcpy(ptr, gpu_buf->ptr, gpu_buf->size);
-#if defined(HAVE_SCRATCH_MEMORY) && !defined(DISABLE_CIRCULAR_POOL)
-		if (!gpu_buf->scratch)
-#endif
-			mark_as_dirty(gpu_buf->ptr);
+		release_storage(gpu_buf);
 		gpu_buf->ptr = ptr;
 		gpu_buf->last_frame = OBJ_NOT_USED;
 	}
@@ -754,12 +736,8 @@ inline void *glMapNamedBufferRange(GLuint buffer, GLintptr offset, GLsizeiptr le
 
 #ifndef BUFFERS_SPEEDHACK
 	// Allocating a new buffer if the GPU may still be reading the old one and the application wants to write without taking care of that itself
-	if (((access & (GL_MAP_INVALIDATE_BUFFER_BIT | GL_MAP_INVALIDATE_RANGE_BIT)) || (access & (GL_MAP_WRITE_BIT | GL_MAP_UNSYNCHRONIZED_BIT)) == GL_MAP_WRITE_BIT) && gpu_buf->last_frame != OBJ_NOT_USED && (vgl_framecount - gpu_buf->last_frame <= FRAME_PURGE_FREQ)) {
-#if defined(HAVE_SCRATCH_MEMORY) && !defined(DISABLE_CIRCULAR_POOL)
-		uint8_t *ptr = gpu_buf->scratch ? vgl_reserve_data_pool(gpu_buf->size) : gpu_buf->alloc_func(gpu_buf->size);
-#else
-		uint8_t *ptr = gpu_buf->alloc_func(gpu_buf->size);
-#endif
+	if (((access & (GL_MAP_INVALIDATE_BUFFER_BIT | GL_MAP_INVALIDATE_RANGE_BIT)) || (access & (GL_MAP_WRITE_BIT | GL_MAP_UNSYNCHRONIZED_BIT)) == GL_MAP_WRITE_BIT) && gpu_may_use(gpu_buf->last_frame)) {
+		uint8_t *ptr = (uint8_t *)alloc_storage(gpu_buf, gpu_buf->size);
 #ifndef SKIP_ERROR_HANDLING
 		if (!ptr) {
 			SET_GL_ERROR_WITH_RET(GL_OUT_OF_MEMORY, NULL)
@@ -769,10 +747,7 @@ inline void *glMapNamedBufferRange(GLuint buffer, GLintptr offset, GLsizeiptr le
 		if (!(access & GL_MAP_INVALIDATE_BUFFER_BIT)) {
 			vgl_memcpy(ptr, gpu_buf->ptr, gpu_buf->size);
 		}
-#if defined(HAVE_SCRATCH_MEMORY) && !defined(DISABLE_CIRCULAR_POOL)
-		if (!gpu_buf->scratch)
-#endif
-			mark_as_dirty(gpu_buf->ptr);
+		release_storage(gpu_buf);
 		gpu_buf->ptr = ptr;
 		gpu_buf->last_frame = OBJ_NOT_USED;
 	}

@@ -494,12 +494,6 @@ GLboolean vglInitWithCustomSizes(int pool_size, int width, int height, int ram_p
 		}
 	}
 
-	// Init purge lists
-	for (int i = 0; i < FRAME_PURGE_SLOTS; i++) {
-		frame_purge_list[i][0] = NULL;
-		frame_rt_purge_list[i][0] = NULL;
-	}
-
 	// Init scissor test state
 	reset_scissor_test_region();
 

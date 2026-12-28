@@ -71,6 +71,7 @@
 #define OBJ_NOT_USED 0xFFFFFFFF // Flag for not yet used objects
 #define OBJ_CACHED 0xFFFFFFFE // Flag for file cached objects
 
+#include "lifetime.h"
 #include "utils/mem_utils.h"
 
 #ifndef MAX
@@ -917,8 +918,6 @@ extern GLboolean is_rendering_display; // Flag for when we're rendering without 
 extern uint16_t *default_idx_ptr; // sceGxm mapped progressive indices buffer
 extern uint16_t *default_quads_idx_ptr; // sceGxm mapped progressive indices buffer for quads
 extern uint16_t *default_line_strips_idx_ptr; // sceGxm mapped progressive indices buffer for line strips
-extern void drain_garbage_collector(void);
-extern SceUID gc_mutex[2]; // Garbage collector mutex
 extern GLboolean has_cached_mem; // Flag for whether to use cached memory for mempools or not
 extern uint8_t gxm_display_buffer_count; // Display buffers count
 
@@ -1263,8 +1262,6 @@ void init_display_color_surfaces(GLboolean is_swap); // Creates color surfaces f
 void init_display_depth_stencil_surfaces(void); // Creates depth and stencil surfaces for the display
 void start_shader_patcher(void); // Creates a shader patcher instance
 void scene_reset(void); // Resets drawing scene if required
-GLboolean is_scene_open(void); // Is there a scene the GPU has not got yet?
-void retire_program(SceGxmShaderPatcherId id, const SceGxmProgram *prog); // Frees a shader as soon as the GPU does not run it anymore
 void finish_rendering_to(texture *tex); // Waits until everything that was drawn into a texture is there
 GLboolean start_shader_compiler(void); // Starts a shader compiler instance
 

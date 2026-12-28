@@ -172,7 +172,7 @@ GLboolean _glReadPixels_gpu(GLint x, GLint y, GLsizei width, GLsizei height, GLe
 			SCE_GXM_TRANSFER_FORMAT_U8U8U8U8_ABGR, SCE_GXM_TRANSFER_LINEAR, src, x, 0, -DISPLAY_STRIDE * 4, 
 			dst_fmt, SCE_GXM_TRANSFER_LINEAR, dst, 0, 0, width * dst_bpp, NULL, 0, NULL);
 	}
-	sceGxmTransferFinish();
+	wait_for_transfers();
 	
 	if (!is_mapped) {
 		vgl_fast_memcpy(data, dst, width * height * dst_bpp);
@@ -832,11 +832,11 @@ void glReadPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLenum format
 	if (in_use_framebuffer == active_read_fb) {
 		dirty_framebuffer = GL_TRUE;
 		scene_reset();
-		sceGxmFinish(gxm_context);
+		wait_for_gpu();
 	} else if (active_read_fb) { // Its scene has ended, but the GPU may not have drawn it yet
 		finish_rendering_to(active_read_fb->tex);
 	} else {
-		sceGxmFinish(gxm_context);
+		wait_for_gpu();
 	}
 #endif
 

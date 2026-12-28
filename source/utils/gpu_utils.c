@@ -219,7 +219,7 @@ void *gpu_alloc_mapped_aligned_for_gpu(size_t alignment, size_t size) {
 		drain_garbage_collector();
 #endif		
 	} else {
-		sceGxmFinish(gxm_context); 
+		wait_for_gpu();
 		drain_garbage_collector();
 	}
 	res = gpu_alloc_mapped_aligned_for_gpu_inner(alignment, size);
@@ -924,10 +924,10 @@ void gpu_alloc_mipmaps(int level, texture *tex) {
 			texture_data = NULL;
 #ifndef TEXTURES_SPEEDHACK
 			// If the GPU may still read the old data, it cannot be freed yet
-			if (tex->last_frame == OBJ_NOT_USED || vgl_framecount - tex->last_frame > FRAME_PURGE_FREQ)
+			if (!gpu_may_use(tex->last_frame))
 #endif
 			{
-				sceGxmTransferFinish();
+				wait_for_transfers();
 				texture_data = vgl_realloc(tex->data, size);
 			}
 			if (!texture_data) {
