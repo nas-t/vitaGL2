@@ -84,9 +84,9 @@ void reset_vao(vao *v) {
 
 void reset_queries() {
 	queries_buffer = gpu_alloc_mapped_for_cpu(MAX_QUERIES_NUM * 4 * sizeof(uint32_t));
-	sceGxmSetVisibilityBuffer(gxm_context, queries_buffer, MAX_QUERIES_NUM * sizeof(uint32_t));
+	backend_set_visibility_buffer(queries_buffer, MAX_QUERIES_NUM * sizeof(uint32_t));
 	query_fence.value = 0;
-	query_fence.address = sceGxmGetNotificationRegion();
+	query_fence.address = backend_get_notification_region();
 	*query_fence.address = 0;
 	
 	for (GLuint i = 0; i < MAX_QUERIES_NUM; i++) {
@@ -194,13 +194,13 @@ void glBeginQuery(GLenum target, GLuint id) {
 
 	switch (target) {
 	case GL_SAMPLES_PASSED:
-		sceGxmSetFrontVisibilityTestOp(gxm_context, SCE_GXM_VISIBILITY_TEST_OP_INCREMENT);
-		sceGxmSetBackVisibilityTestOp(gxm_context, SCE_GXM_VISIBILITY_TEST_OP_INCREMENT);
+		backend_set_front_visibility_test_op(SCE_GXM_VISIBILITY_TEST_OP_INCREMENT);
+		backend_set_back_visibility_test_op(SCE_GXM_VISIBILITY_TEST_OP_INCREMENT);
 		break;
 	case GL_ANY_SAMPLES_PASSED:
 	case GL_ANY_SAMPLES_PASSED_CONSERVATIVE:
-		sceGxmSetFrontVisibilityTestOp(gxm_context, SCE_GXM_VISIBILITY_TEST_OP_SET);
-		sceGxmSetBackVisibilityTestOp(gxm_context, SCE_GXM_VISIBILITY_TEST_OP_SET);
+		backend_set_front_visibility_test_op(SCE_GXM_VISIBILITY_TEST_OP_SET);
+		backend_set_back_visibility_test_op(SCE_GXM_VISIBILITY_TEST_OP_SET);
 		break;
 	default:
 		SET_GL_ERROR_WITH_VALUE(GL_INVALID_ENUM, target)
@@ -211,10 +211,10 @@ void glBeginQuery(GLenum target, GLuint id) {
 	queries_buffer[active_query->id + MAX_QUERIES_NUM * 2] = 0;
 	queries_buffer[active_query->id + MAX_QUERIES_NUM * 3] = 0;
 	active_query->mode = target;
-	sceGxmSetFrontVisibilityTestIndex(gxm_context, active_query->id);
-	sceGxmSetBackVisibilityTestIndex(gxm_context, active_query->id);
-	sceGxmSetFrontVisibilityTestEnable(gxm_context, SCE_GXM_VISIBILITY_TEST_ENABLED);
-	sceGxmSetBackVisibilityTestEnable(gxm_context, SCE_GXM_VISIBILITY_TEST_ENABLED);
+	backend_set_front_visibility_test_index(active_query->id);
+	backend_set_back_visibility_test_index(active_query->id);
+	backend_set_front_visibility_test_enable(SCE_GXM_VISIBILITY_TEST_ENABLED);
+	backend_set_back_visibility_test_enable(SCE_GXM_VISIBILITY_TEST_ENABLED);
 }
 
 void glEndQuery(GLenum target) {
@@ -225,8 +225,8 @@ void glEndQuery(GLenum target) {
 		SET_GL_ERROR(GL_INVALID_OPERATION)
 	}
 #endif
-	sceGxmSetFrontVisibilityTestEnable(gxm_context, SCE_GXM_VISIBILITY_TEST_DISABLED);
-	sceGxmSetBackVisibilityTestEnable(gxm_context, SCE_GXM_VISIBILITY_TEST_DISABLED);
+	backend_set_front_visibility_test_enable(SCE_GXM_VISIBILITY_TEST_DISABLED);
+	backend_set_back_visibility_test_enable(SCE_GXM_VISIBILITY_TEST_DISABLED);
 	active_query->sync = query_fence.value + 1;
 	active_query = NULL;
 }
@@ -249,7 +249,7 @@ void glGetQueryObjectiv(GLuint id, GLenum pname, GLint *params) {
 		if (q->sync > *query_fence.address) {
 			dirty_query = GL_TRUE;
 			scene_reset();
-			sceGxmNotificationWait(&query_fence);
+			backend_notification_wait(&query_fence);
 		}
 		*params = queries_buffer[q->id] + queries_buffer[q->id + MAX_QUERIES_NUM] + queries_buffer[q->id + MAX_QUERIES_NUM * 2] + queries_buffer[q->id + MAX_QUERIES_NUM * 3];
 		if (q->mode != GL_SAMPLES_PASSED) {
@@ -286,7 +286,7 @@ void glGetQueryObjectuiv(GLuint id, GLenum pname, GLuint *params) {
 		if (q->sync > *query_fence.address) {
 			dirty_query = GL_TRUE;
 			scene_reset();
-			sceGxmNotificationWait(&query_fence);
+			backend_notification_wait(&query_fence);
 		}
 		*params = queries_buffer[q->id] + queries_buffer[q->id + MAX_QUERIES_NUM] + queries_buffer[q->id + MAX_QUERIES_NUM * 2] + queries_buffer[q->id + MAX_QUERIES_NUM * 3];
 		if (q->mode != GL_SAMPLES_PASSED) {

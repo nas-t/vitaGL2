@@ -35,22 +35,6 @@ size_t max_vcache_size = 0;
 size_t max_fcache_size = 0;
 #endif
 
-#ifdef HAVE_SOFTFP_ABI
-__attribute__((naked)) void sceGxmSetViewport_sfp(SceGxmContext *context, float xOffset, float xScale, float yOffset, float yScale, float zOffset, float zScale) {
-	asm volatile(
-		"vmov s0, r1\n"
-		"vmov s1, r2\n"
-		"vmov s2, r3\n"
-		"ldr r1, [sp]\n"
-		"ldr r2, [sp, #4]\n"
-		"ldr r3, [sp, #8]\n"
-		"vmov s3, r1\n"
-		"vmov s4, r2\n"
-		"vmov s5, r3\n"
-		"b sceGxmSetViewport\n");
-}
-#endif
-
 // Precompiled clear shaders
 #include "shaders/precompiled_clear_f.h"
 #include "shaders/precompiled_clear_v.h"
@@ -310,27 +294,27 @@ GLboolean vglInitWithCustomSizes(int pool_size, int width, int height, int ram_p
 	// Clear shader register
 	SceGxmProgram *gxm_program_clear_v = (SceGxmProgram *)&clear_v;
 	SceGxmProgram *gxm_program_clear_f = (SceGxmProgram *)&clear_f;
-	sceGxmShaderPatcherRegisterProgram(gxm_shader_patcher, gxm_program_clear_v, &clear_vertex_id);
-	sceGxmShaderPatcherRegisterProgram(gxm_shader_patcher, gxm_program_clear_f, &clear_fragment_id);
+	backend_register_program(gxm_program_clear_v, &clear_vertex_id);
+	backend_register_program(gxm_program_clear_f, &clear_fragment_id);
 
-	clear_position = sceGxmProgramFindParameterByName(gxm_program_clear_v, "position");
-	clear_depth = sceGxmProgramFindParameterByName(gxm_program_clear_v, "u_clear_depth");
-	clear_color = sceGxmProgramFindParameterByName(gxm_program_clear_f, "u_clear_color");
-	clear_position_offset = sceGxmProgramParameterGetResourceIndex(clear_position) * 4;
-	clear_depth_offset = sceGxmProgramParameterGetResourceIndex(clear_depth) * 4;
+	clear_position = backend_program_find_parameter_by_name(gxm_program_clear_v, "position");
+	clear_depth = backend_program_find_parameter_by_name(gxm_program_clear_v, "u_clear_depth");
+	clear_color = backend_program_find_parameter_by_name(gxm_program_clear_f, "u_clear_color");
+	clear_position_offset = backend_param_resource_index(clear_position) * 4;
+	clear_depth_offset = backend_param_resource_index(clear_depth) * 4;
 	{ patch_vertex_program(clear_vertex_id, NULL, 0, NULL, 0, &clear_vertex_program_patched); }
 	{ patch_fragment_program(clear_fragment_id, SCE_GXM_OUTPUT_REGISTER_FORMAT_UCHAR4, msaa_mode, NULL, NULL, &clear_fragment_program_patched); }
 	{ patch_fragment_program(clear_fragment_id, SCE_GXM_OUTPUT_REGISTER_FORMAT_HALF4, msaa_mode, NULL, NULL, &clear_fragment_program_float_patched); }
 
 	// Prepare precomputed data for scissor test region update draws
-	scissor_clear_uniform_buffer = gpu_alloc_mapped_for_cpu(sceGxmProgramGetDefaultUniformBufferSize(gxm_program_clear_v));
+	scissor_clear_uniform_buffer = gpu_alloc_mapped_for_cpu(backend_program_default_uniforms_size(gxm_program_clear_v));
 	update_scissor_test_uniforms();
-	scissor_clear_vertex_state_mem = gpu_alloc_mapped_for_cpu(sceGxmGetPrecomputedVertexStateSize(clear_vertex_program_patched));
-	sceGxmPrecomputedVertexStateInit(&scissor_clear_vertex_state, clear_vertex_program_patched, scissor_clear_vertex_state_mem);
-	sceGxmPrecomputedVertexStateSetDefaultUniformBuffer(&scissor_clear_vertex_state, scissor_clear_uniform_buffer);
-	clear_draw_state_mem = gpu_alloc_mapped_for_cpu(sceGxmGetPrecomputedDrawSize(clear_vertex_program_patched));
-	sceGxmPrecomputedDrawInit(&clear_draw_state, clear_vertex_program_patched, clear_draw_state_mem);
-	sceGxmPrecomputedDrawSetParams(&clear_draw_state, SCE_GXM_PRIMITIVE_TRIANGLE_FAN, SCE_GXM_INDEX_FORMAT_U16, depth_clear_indices, 4);
+	scissor_clear_vertex_state_mem = gpu_alloc_mapped_for_cpu(backend_get_precomputed_vertex_state_size(clear_vertex_program_patched));
+	backend_precomputed_vertex_state_init(&scissor_clear_vertex_state, clear_vertex_program_patched, scissor_clear_vertex_state_mem);
+	backend_precomputed_vertex_state_set_default_uniforms(&scissor_clear_vertex_state, scissor_clear_uniform_buffer);
+	clear_draw_state_mem = gpu_alloc_mapped_for_cpu(backend_get_precomputed_draw_size(clear_vertex_program_patched));
+	backend_precomputed_draw_init(&clear_draw_state, clear_vertex_program_patched, clear_draw_state_mem);
+	backend_precomputed_draw_set_params(&clear_draw_state, SCE_GXM_PRIMITIVE_TRIANGLE_FAN, SCE_GXM_INDEX_FORMAT_U16, depth_clear_indices, 4);
 
 #ifndef SKIP_SPLASHSCREEN
 	if (!system_app_mode) {
@@ -341,19 +325,19 @@ GLboolean vglInitWithCustomSizes(int pool_size, int width, int height, int ram_p
 	// Framebuffer blit shader register
 	SceGxmProgram *gxm_program_blit_v = (SceGxmProgram *)&blit_v;
 	SceGxmProgram *gxm_program_blit_f = (SceGxmProgram *)&blit_f;
-	sceGxmShaderPatcherRegisterProgram(gxm_shader_patcher, gxm_program_blit_v, &blit_vertex_id);
-	sceGxmShaderPatcherRegisterProgram(gxm_shader_patcher, gxm_program_blit_f, &blit_fragment_id);
+	backend_register_program(gxm_program_blit_v, &blit_vertex_id);
+	backend_register_program(gxm_program_blit_f, &blit_fragment_id);
 
-	blit_position = sceGxmProgramFindParameterByName(gxm_program_blit_v, "position");
-	blit_texcoord = sceGxmProgramFindParameterByName(gxm_program_blit_v, "texcoord");
-	blit_position_offset = sceGxmProgramParameterGetResourceIndex(blit_position) * 4;
-	blit_texcoord_offset = sceGxmProgramParameterGetResourceIndex(blit_texcoord) * 4;
+	blit_position = backend_program_find_parameter_by_name(gxm_program_blit_v, "position");
+	blit_texcoord = backend_program_find_parameter_by_name(gxm_program_blit_v, "texcoord");
+	blit_position_offset = backend_param_resource_index(blit_position) * 4;
+	blit_texcoord_offset = backend_param_resource_index(blit_texcoord) * 4;
 	{ patch_vertex_program(blit_vertex_id, NULL, 0, NULL, 0, &blit_vertex_program_patched); }
 	{ patch_fragment_program(blit_fragment_id, SCE_GXM_OUTPUT_REGISTER_FORMAT_UCHAR4, msaa_mode, NULL, NULL, &blit_fragment_program_patched); }
 	{ patch_fragment_program(blit_fragment_id, SCE_GXM_OUTPUT_REGISTER_FORMAT_HALF4, msaa_mode, NULL, NULL, &blit_fragment_program_float_patched); }
-	blit_draw_state_mem = gpu_alloc_mapped_for_cpu(sceGxmGetPrecomputedDrawSize(blit_vertex_program_patched));
-	sceGxmPrecomputedDrawInit(&blit_draw_state, blit_vertex_program_patched, blit_draw_state_mem);
-	sceGxmPrecomputedDrawSetParams(&blit_draw_state, SCE_GXM_PRIMITIVE_TRIANGLE_FAN, SCE_GXM_INDEX_FORMAT_U16, depth_clear_indices, 4);
+	blit_draw_state_mem = gpu_alloc_mapped_for_cpu(backend_get_precomputed_draw_size(blit_vertex_program_patched));
+	backend_precomputed_draw_init(&blit_draw_state, blit_vertex_program_patched, blit_draw_state_mem);
+	backend_precomputed_draw_set_params(&blit_draw_state, SCE_GXM_PRIMITIVE_TRIANGLE_FAN, SCE_GXM_INDEX_FORMAT_U16, depth_clear_indices, 4);
 
 #ifdef HAVE_ACCURATE_MSAA
 	curr_msaa_mode = msaa_mode;
@@ -372,10 +356,10 @@ GLboolean vglInitWithCustomSizes(int pool_size, int width, int height, int ram_p
     }
 #endif
 
-	sceGxmSetTwoSidedEnable(gxm_context, SCE_GXM_TWO_SIDED_ENABLED);
+	backend_set_two_sided_enable(SCE_GXM_TWO_SIDED_ENABLED);
 
 	// Scissor Test shader register
-	sceGxmShaderPatcherCreateMaskUpdateFragmentProgram(gxm_shader_patcher, &scissor_test_fragment_program);
+	backend_create_mask_update_fragment_program(&scissor_test_fragment_program);
 
 	scissor_test_vertices = gpu_alloc_mapped_for_cpu(1 * sizeof(vector4f));
 

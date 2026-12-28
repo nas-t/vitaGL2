@@ -219,7 +219,7 @@ void glDrawArrays(GLenum mode, GLint first, GLsizei count) {
 			vgl_log("%s:%d Attempting to draw a model with glDrawArrays which is too big! Consider increasing MAX_IDX_NUMBER value... (Max requested index: %d)\n", __FILE__, __LINE__, count - 1);
 		}
 #endif
-		sceGxmDraw(gxm_context, gxm_p, SCE_GXM_INDEX_FORMAT_U16, ptr, count);
+		backend_draw(gxm_p, SCE_GXM_INDEX_FORMAT_U16, ptr, count);
 	}
 	restore_polygon_mode(gxm_p);
 }
@@ -335,7 +335,7 @@ void glDrawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLsizei prim
 			vgl_log("%s:%d Attempting to draw a model with glDrawArraysInstanced which is too big! Consider increasing MAX_IDX_NUMBER value... (Max requested index: %d)\n", __FILE__, __LINE__, count - 1);
 		}
 #endif
-		sceGxmDrawInstanced(gxm_context, gxm_p, SCE_GXM_INDEX_FORMAT_U16, ptr, count * primcount, count);
+		backend_draw_instanced(gxm_p, SCE_GXM_INDEX_FORMAT_U16, ptr, count * primcount, count);
 	}
 	restore_polygon_mode(gxm_p);
 }
@@ -389,13 +389,13 @@ void glDrawElements(GLenum mode, GLsizei count, GLenum type, const GLvoid *gl_in
 	{
 		if (type == GL_UNSIGNED_SHORT) {
 			setup_elements_indices(uint16_t);
-			sceGxmDraw(gxm_context, gxm_p, SCE_GXM_INDEX_FORMAT_U16, ptr, count);
+			backend_draw(gxm_p, SCE_GXM_INDEX_FORMAT_U16, ptr, count);
 		} else if (type == GL_UNSIGNED_INT) {
 			setup_elements_indices(uint32_t);
-			sceGxmDraw(gxm_context, gxm_p, SCE_GXM_INDEX_FORMAT_U32, ptr, count);
+			backend_draw(gxm_p, SCE_GXM_INDEX_FORMAT_U32, ptr, count);
 		} else {
 			setup_8bit_elements_indices();
-			sceGxmDraw(gxm_context, gxm_p, SCE_GXM_INDEX_FORMAT_U16, ptr, count);
+			backend_draw(gxm_p, SCE_GXM_INDEX_FORMAT_U16, ptr, count);
 		}
 	}
 	restore_polygon_mode(gxm_p);
@@ -453,12 +453,12 @@ void glDrawElementsBaseVertex(GLenum mode, GLsizei count, GLenum type, const GLv
 	{
 		if (type == GL_UNSIGNED_INT) {
 			setup_elements_indices(uint32_t);
-			sceGxmDraw(gxm_context, gxm_p, SCE_GXM_INDEX_FORMAT_U32 + baseVertex, ptr, count);
+			backend_draw(gxm_p, SCE_GXM_INDEX_FORMAT_U32 + baseVertex, ptr, count);
 		}
 		else
 		{
 			setup_elements_indices(uint16_t);
-			sceGxmDraw(gxm_context, gxm_p, SCE_GXM_INDEX_FORMAT_U16 + baseVertex, ptr, count);
+			backend_draw(gxm_p, SCE_GXM_INDEX_FORMAT_U16 + baseVertex, ptr, count);
 		}
 	}
 	restore_polygon_mode(gxm_p);
@@ -501,12 +501,12 @@ void glDrawRangeElements(GLenum mode, GLuint start, GLuint end, GLsizei count, G
 	{
 		if (type == GL_UNSIGNED_INT) {
 			setup_elements_indices(uint32_t);
-			sceGxmDraw(gxm_context, gxm_p, SCE_GXM_INDEX_FORMAT_U32, ptr, count);
+			backend_draw(gxm_p, SCE_GXM_INDEX_FORMAT_U32, ptr, count);
 		}
 		else
 		{
 			setup_elements_indices(uint16_t);
-			sceGxmDraw(gxm_context, gxm_p, SCE_GXM_INDEX_FORMAT_U16, ptr, count);
+			backend_draw(gxm_p, SCE_GXM_INDEX_FORMAT_U16, ptr, count);
 		}
 	}
 	restore_polygon_mode(gxm_p);
@@ -547,12 +547,12 @@ void glDrawRangeElementsBaseVertex(GLenum mode, GLuint start, GLuint end, GLsize
 	{
 		if (type == GL_UNSIGNED_INT) {
 			setup_elements_indices(uint32_t)
-			sceGxmDraw(gxm_context, gxm_p, SCE_GXM_INDEX_FORMAT_U32 + baseVertex, ptr, count);
+			backend_draw(gxm_p, SCE_GXM_INDEX_FORMAT_U32 + baseVertex, ptr, count);
 		}
 		else
 		{
 			setup_elements_indices(uint16_t)
-			sceGxmDraw(gxm_context, gxm_p, SCE_GXM_INDEX_FORMAT_U16 + baseVertex, ptr, count);
+			backend_draw(gxm_p, SCE_GXM_INDEX_FORMAT_U16 + baseVertex, ptr, count);
 		}
 	}
 	restore_polygon_mode(gxm_p);
@@ -587,12 +587,12 @@ void glDrawElementsInstanced(GLenum mode, GLsizei count, GLenum type, const void
 	{
 		if (type == GL_UNSIGNED_INT) {
 			setup_elements_indices(uint32_t);
-			sceGxmDrawInstanced(gxm_context, gxm_p, SCE_GXM_INDEX_FORMAT_U32, ptr, count * primcount, count);
+			backend_draw_instanced(gxm_p, SCE_GXM_INDEX_FORMAT_U32, ptr, count * primcount, count);
 		}
 		else
 		{
 			setup_elements_indices(uint16_t);
-			sceGxmDrawInstanced(gxm_context, gxm_p, SCE_GXM_INDEX_FORMAT_U16, ptr, count * primcount, count);
+			backend_draw_instanced(gxm_p, SCE_GXM_INDEX_FORMAT_U16, ptr, count * primcount, count);
 		}
 	}
 	restore_polygon_mode(gxm_p);
@@ -617,7 +617,7 @@ void vglDrawObjects(GLenum mode, GLsizei count) {
 	texture_unit *tex_unit = &texture_units[0];
 	if (cur_program != 0) {
 		_vglDrawObjects_CustomShadersIMPL();
-		sceGxmDraw(gxm_context, gxm_p, SCE_GXM_INDEX_FORMAT_U16, index_object, count);
+		backend_draw(gxm_p, SCE_GXM_INDEX_FORMAT_U16, index_object, count);
 	} else if (ffp_vertex_attrib_state & (1 << FFP_ATTRIB_POSITION)) {
 		reload_ffp_shaders(NULL, NULL, SCE_GXM_INDEX_SOURCE_INDEX_16BIT);
 		if (ffp_vertex_attrib_state & (1 << FFP_ATTRIB_TEX0)) {
@@ -627,16 +627,16 @@ void vglDrawObjects(GLenum mode, GLsizei count) {
 #ifndef TEXTURES_SPEEDHACK
 			texture_slots[tex_unit->tex_id[0]].last_frame = vgl_framecount;
 #endif
-			sceGxmSetFragmentTexture(gxm_context, 0, &texture_slots[tex_unit->tex_id[0]].gxm_tex);
-			sceGxmSetVertexStream(gxm_context, 1, texture_object);
+			backend_set_fragment_texture(0, &texture_slots[tex_unit->tex_id[0]].gxm_tex);
+			backend_set_vertex_stream(1, texture_object);
 			if (ffp_vertex_num_params > 2) {
-				sceGxmSetVertexStream(gxm_context, 2, color_object);
+				backend_set_vertex_stream(2, color_object);
 			}
 		} else if (ffp_vertex_num_params > 1) {
-			sceGxmSetVertexStream(gxm_context, 1, color_object);
+			backend_set_vertex_stream(1, color_object);
 		}
-		sceGxmSetVertexStream(gxm_context, 0, vertex_object);
-		sceGxmDraw(gxm_context, gxm_p, SCE_GXM_INDEX_FORMAT_U16, index_object, count);
+		backend_set_vertex_stream(0, vertex_object);
+		backend_draw(gxm_p, SCE_GXM_INDEX_FORMAT_U16, index_object, count);
 	}
 
 	restore_polygon_mode(gxm_p);

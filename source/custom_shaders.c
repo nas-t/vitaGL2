@@ -45,13 +45,13 @@ char vgl_file_cache_path[256];
 #define MAX_ATTRIB_REQUESTS 32 // Maximum number of different names per program usable with glBindAttribLocation
 
 #define set_default_attrib_binding() \
-	uint32_t cnt = sceGxmProgramGetParameterCount(p->vshader->prog); \
+	uint32_t cnt = backend_program_parameter_count(p->vshader->prog); \
 	uint32_t *ptr = vglProgramGetParameterBase(p->vshader->prog); \
 	for (int i = 0; i < cnt; i++) { \
 		SceGxmProgramParameter *param = (SceGxmProgramParameter *)ptr; \
-		SceGxmParameterCategory cat = sceGxmProgramParameterGetCategory(param); \
+		SceGxmParameterCategory cat = backend_param_category(param); \
 		if (cat == SCE_GXM_PARAMETER_CATEGORY_ATTRIBUTE) { \
-			p->attr[p->attr_highest_idx++].regIndex = sceGxmProgramParameterGetResourceIndex(param); \
+			p->attr[p->attr_highest_idx++].regIndex = backend_param_resource_index(param); \
 		} \
 		ptr += 4; \
 	}
@@ -219,11 +219,11 @@ static void release_link_data(program *p) {
 
 // Assigns a location to an attribute of the vertex shader
 static void bind_attrib(program *p, GLuint index, const GLchar *name) {
-	const SceGxmProgramParameter *param = sceGxmProgramFindParameterByName(p->vshader->prog, name);
-	if (param == NULL || sceGxmProgramParameterGetCategory(param) != SCE_GXM_PARAMETER_CATEGORY_ATTRIBUTE) {
+	const SceGxmProgramParameter *param = backend_program_find_parameter_by_name(p->vshader->prog, name);
+	if (param == NULL || backend_param_category(param) != SCE_GXM_PARAMETER_CATEGORY_ATTRIBUTE) {
 		return;
 	}
-	uint32_t attr_index = sceGxmProgramParameterGetResourceIndex(param);
+	uint32_t attr_index = backend_param_resource_index(param);
 
 	// Swapping any previously made bind to the requested attribute
 	for (int i = 0; i < p->attr_highest_idx; i++) {
@@ -422,7 +422,7 @@ void *serialize_shader(void *out, size_t *sz, shader *s, GLboolean save_bindings
 	buf += sizeof(uint32_t);
 	matrix_uniform *m = s->mat;
 	while (m) {
-		uint32_t idx = sceGxmProgramParameterGetIndex(s->prog, m->ptr);
+		uint32_t idx = backend_param_index(s->prog, m->ptr);
 		vgl_fast_memcpy(buf, &idx, sizeof(uint32_t));
 		buf += sizeof(uint32_t);
 		m = (matrix_uniform *)m->chain;
@@ -490,8 +490,8 @@ void unserialize_shader(void *in, size_t sz, shader *s, GLboolean load_bindings)
 	s->size = sz - ((uintptr_t)buf - (uintptr_t)in);
 	s->prog = (SceGxmProgram *)vglMalloc(s->size);
 	vgl_fast_memcpy((SceGxmProgram *)s->prog, buf, s->size);
-	sceGxmShaderPatcherRegisterProgram(gxm_shader_patcher, s->prog, &s->id);
-	s->unif_buf_size = sceGxmProgramGetDefaultUniformBufferSize(s->prog);
+	backend_register_program(s->prog, &s->id);
+	s->unif_buf_size = backend_program_default_uniforms_size(s->prog);
 	if (matrix_uniforms_num) {
 		uint32_t *_m = (uint32_t *)in + 1;
 		uint32_t *ptr = vglProgramGetParameterBase(s->prog);
@@ -518,20 +518,20 @@ static inline __attribute__((always_inline)) void compile_shader(shader *s, GLbo
 		s->source = NULL;
 		SceGxmProgram *res = (SceGxmProgram *)vglMalloc(s->size);
 		vgl_fast_memcpy((void *)res, (void *)s->prog, s->size);
-		int r = sceGxmShaderPatcherRegisterProgram(gxm_shader_patcher, res, &s->id);
+		int r = backend_register_program(res, &s->id);
 #ifdef LOG_ERRORS
 		if (r) {
 			vgl_log("%s:%d %s: Program failed to register on sceGxm (%s).\n", __FILE__, __LINE__, __func__, get_gxm_error_literal(r));
 		}
 #endif
-		s->unif_buf_size = sceGxmProgramGetDefaultUniformBufferSize(res);
+		s->unif_buf_size = backend_program_default_uniforms_size(res);
 		s->prog = res;
 		SceShaccCgCompileOutput *cout = (SceShaccCgCompileOutput *)shark_get_internal_compile_output();
 		SceShaccCgParameter param = sceShaccCgGetFirstParameter(cout);
 		while (param) {
 			if (sceShaccCgGetParameterClass(param) == SCE_SHACCCG_PARAMETERCLASS_MATRIX) {
 				matrix_uniform *m = (matrix_uniform *)vglMalloc(sizeof(matrix_uniform));
-				m->ptr = sceGxmProgramFindParameterByName(s->prog, sceShaccCgGetParameterName(param));
+				m->ptr = backend_program_find_parameter_by_name(s->prog, sceShaccCgGetParameterName(param));
 				m->chain = s->mat;
 				s->mat = m;
 			} else if (sceShaccCgGetParameterClass(param) == SCE_SHACCCG_PARAMETERCLASS_UNIFORMBLOCK) {
@@ -634,7 +634,7 @@ void shark_log_cb(const char *msg, shark_log_level msg_level, int line) {
 static inline __attribute__((always_inline)) float *get_uniform_alias_data_ptr(uniform *src, uint32_t cnt, const char *name) {
 	for (int i = 0; i < cnt; i++) {
 		uniform *u = &src[i];
-		if (!strcmp(name, sceGxmProgramParameterGetName(u->ptr))) {
+		if (!strcmp(name, backend_param_name(u->ptr))) {
 			return u->fptr;
 		}
 	}
@@ -652,7 +652,7 @@ static inline __attribute__((always_inline)) ubo *has_block_alias(ubo *u, const 
 }
 
 static block_uniform *get_block_details(shader *s, const SceGxmProgramParameter *param) {
-	uint8_t idx = sceGxmProgramParameterGetResourceIndex(param);
+	uint8_t idx = backend_param_resource_index(param);
 	for (block_uniform *b = s->unif_blk; b; b = (block_uniform *)b->chain) {
 		if (b->idx == idx) {
 			return b;
@@ -662,7 +662,7 @@ static block_uniform *get_block_details(shader *s, const SceGxmProgramParameter 
 	// Programs from vglShaderGxpBinary come without details: there the name of the parameter is the name of the block
 	block_uniform *b = (block_uniform *)vglCalloc(1, sizeof(block_uniform));
 	b->idx = idx;
-	const char *name = sceGxmProgramParameterGetName(param);
+	const char *name = backend_param_name(param);
 	strncpy(b->name, name, sizeof(b->name) - 1);
 	strncpy(b->block_name, name, sizeof(b->block_name) - 1);
 	b->chain = s->unif_blk;
@@ -1115,9 +1115,9 @@ static GLuint load_package_shader(const shader_package *package, int stage, char
 	int res = SCE_GXM_ERROR_OUT_OF_MEMORY;
 	if (gxp) {
 		vgl_fast_memcpy(gxp, package->data + info->gxp, info->gxp_size);
-		res = sceGxmProgramCheck(gxp);
+		res = backend_program_check(gxp);
 		if (res >= 0) {
-			res = sceGxmShaderPatcherRegisterProgram(gxm_shader_patcher, gxp, &s->id);
+			res = backend_register_program(gxp, &s->id);
 		}
 	}
 	if (res < 0) {
@@ -1130,8 +1130,8 @@ static GLuint load_package_shader(const shader_package *package, int stage, char
 	}
 	s->prog = gxp;
 	s->size = info->gxp_size;
-	s->unif_buf_size = sceGxmProgramGetDefaultUniformBufferSize(gxp);
-	s->types = get_package_types(package, stage, sceGxmProgramGetParameterCount(gxp));
+	s->unif_buf_size = backend_program_default_uniforms_size(gxp);
+	s->types = get_package_types(package, stage, backend_program_parameter_count(gxp));
 	return handle;
 }
 
@@ -1300,13 +1300,13 @@ void glGetProgramiv(GLuint progr, GLenum pname, GLint *params) {
 	case GL_ACTIVE_UNIFORM_MAX_LENGTH:
 		i = 0;
 		for (int j = 0; j < p->vert_uniforms_num; j++) {
-			int len = strlen(sceGxmProgramParameterGetName(p->vert_uniforms[j].ptr)) + 1;
+			int len = strlen(backend_param_name(p->vert_uniforms[j].ptr)) + 1;
 			if (len > i) {
 				i = len;
 			}
 		}
 		for (int j = 0; j < p->frag_uniforms_num; j++) {
-			int len = strlen(sceGxmProgramParameterGetName(p->frag_uniforms[j].ptr)) + 1;
+			int len = strlen(backend_param_name(p->frag_uniforms[j].ptr)) + 1;
 			if (len > i) {
 				i = len;
 			}
@@ -1319,12 +1319,12 @@ void glGetProgramiv(GLuint progr, GLenum pname, GLint *params) {
 			*params = 0;
 			break;
 		}
-		cnt = sceGxmProgramGetParameterCount(p->vshader->prog);
+		cnt = backend_program_parameter_count(p->vshader->prog);
 		uint32_t *ptr = vglProgramGetParameterBase(p->vshader->prog);
 		while (cnt--) {
 			SceGxmProgramParameter *param = (SceGxmProgramParameter *)ptr;
-			if (sceGxmProgramParameterGetCategory(param) == SCE_GXM_PARAMETER_CATEGORY_ATTRIBUTE) {
-				int len = strlen(sceGxmProgramParameterGetName(param)) + 1;
+			if (backend_param_category(param) == SCE_GXM_PARAMETER_CATEGORY_ATTRIBUTE) {
+				int len = strlen(backend_param_name(param)) + 1;
 				if (len > i) {
 					i = len;
 				}
@@ -1493,18 +1493,18 @@ void glLinkProgram(GLuint progr) {
 		p->frag_texunits[i] = GL_FALSE;
 		p->vert_texunits[i] = GL_FALSE;
 	}
-	cnt = sceGxmProgramGetParameterCount(p->fshader->prog);
+	cnt = backend_program_parameter_count(p->fshader->prog);
 	uint32_t *_ptr = vglProgramGetParameterBase(p->fshader->prog);
 	uint32_t *ptr = _ptr;
 	for (i = 0; i < cnt; i++) {
 		SceGxmProgramParameter *param = (SceGxmProgramParameter *)ptr;
-		SceGxmParameterCategory cat = sceGxmProgramParameterGetCategory(param);
-		if (cat == SCE_GXM_PARAMETER_CATEGORY_SAMPLER || (cat == SCE_GXM_PARAMETER_CATEGORY_UNIFORM && sceGxmProgramParameterGetContainerIndex(param) == UBOS_NUM)) {
+		SceGxmParameterCategory cat = backend_param_category(param);
+		if (cat == SCE_GXM_PARAMETER_CATEGORY_SAMPLER || (cat == SCE_GXM_PARAMETER_CATEGORY_UNIFORM && backend_param_container_index(param) == UBOS_NUM)) {
 			p->frag_uniforms_num++;
 		} else if (cat == SCE_GXM_PARAMETER_CATEGORY_UNIFORM_BUFFER) {
 			ubo *u = (ubo *)vglMalloc(sizeof(ubo));
 			u->chain = p->frag_ubos;
-			u->idx = sceGxmProgramParameterGetResourceIndex(param);
+			u->idx = backend_param_resource_index(param);
 			u->ptr = (const SceGxmProgramParameter *)get_block_details(p->fshader, param);
 			u->bind = 0;
 			u->alias = NULL;
@@ -1518,41 +1518,41 @@ void glLinkProgram(GLuint progr) {
 		j = 0;
 		for (i = 0; i < cnt; i++) {
 			SceGxmProgramParameter *param = (SceGxmProgramParameter *)ptr;
-			SceGxmParameterCategory cat = sceGxmProgramParameterGetCategory(param);
+			SceGxmParameterCategory cat = backend_param_category(param);
 			if (cat == SCE_GXM_PARAMETER_CATEGORY_SAMPLER) {
-				uint8_t texunit_idx = sceGxmProgramParameterGetResourceIndex(param) + 1;
+				uint8_t texunit_idx = backend_param_resource_index(param) + 1;
 				if (p->max_frag_texunit_idx < texunit_idx) {
 					p->max_frag_texunit_idx = texunit_idx;
 				}
 				uniform *u = &p->frag_uniforms[j++];
 				u->ptr = param;
-				u->type = sceGxmProgramParameterIsSamplerCube(param) ? UNIFORM_CUBE_SAMPLER : UNIFORM_SAMPLER;
+				u->type = backend_param_is_sampler_cube(param) ? UNIFORM_CUBE_SAMPLER : UNIFORM_SAMPLER;
 				u->sampler_index = 0;
 				p->frag_texunits[texunit_idx - 1] = u;
 #ifdef HAVE_GLSL_TEXTURE_SIZE
 				u->sampler = NULL;
-				const char *pname = sceGxmProgramParameterGetName(param);
+				const char *pname = backend_param_name(param);
 				for (uint8_t i = 0; i < p->fshader->sized_samplers_num; i++) {
 					if (!strcmp(pname, p->fshader->sized_samplers[i].name)) {
 						char smp[16];
 						sprintf(smp, "vgl_smp%u", i);
 						// If the linked uniform is missing, textureSize usage has been stripped out
-						if (sceGxmProgramFindParameterByName(p->fshader->prog, smp)) {
+						if (backend_program_find_parameter_by_name(p->fshader->prog, smp)) {
 							u->sampler = &p->fshader->sized_samplers[i];
 						}
 						break;
 					}
 				}
 #endif
-			} else if (cat == SCE_GXM_PARAMETER_CATEGORY_UNIFORM && sceGxmProgramParameterGetContainerIndex(param) == UBOS_NUM) {
+			} else if (cat == SCE_GXM_PARAMETER_CATEGORY_UNIFORM && backend_param_container_index(param) == UBOS_NUM) {
 				uniform *u = &p->frag_uniforms[j++];
 				u->ptr = param;
 				u->vptr = NULL;
-				u->fptr = (uint8_t *)p->unif_fbuffer + sceGxmProgramParameterGetResourceIndex(param) * 4;
+				u->fptr = (uint8_t *)p->unif_fbuffer + backend_param_resource_index(param) * 4;
 				u->type = UNIFORM_DATA;
 #ifdef HAVE_GLSL_TEXTURE_SIZE
 				u->sampler = NULL;
-				const char *pname = sceGxmProgramParameterGetName(param);
+				const char *pname = backend_param_name(param);
 				for (uint8_t i = 0; i < p->fshader->sized_samplers_num; i++) {
 					char smp[16];
 					sprintf(smp, "vgl_smp%u", i);
@@ -1582,7 +1582,7 @@ void glLinkProgram(GLuint progr) {
 #endif
 #ifdef HAVE_FFP_SHADER_SUPPORT
 		for (int i = 0; i < FFP_BINDS_NUM; i++) {
-			SceGxmProgramParameter *param = sceGxmProgramFindParameterByName(p->fshader->prog, ffp_bind_names[i]);
+			SceGxmProgramParameter *param = backend_program_find_parameter_by_name(p->fshader->prog, ffp_bind_names[i]);
 			if (param) {
 				for (int j = 0; j < p->frag_uniforms_num; j++) {
 					if (p->frag_uniforms[j].ptr == param) {
@@ -1593,25 +1593,25 @@ void glLinkProgram(GLuint progr) {
 			}
 		}
 #endif
-		const SceGxmProgramParameter *flip = sceGxmProgramFindParameterByName(p->fshader->prog, "vgl_FragCoordFlip");
-		p->frag_coord_flip = flip ? (float *)((uint8_t *)p->unif_fbuffer + sceGxmProgramParameterGetResourceIndex(flip) * 4) : NULL;
+		const SceGxmProgramParameter *flip = backend_program_find_parameter_by_name(p->fshader->prog, "vgl_FragCoordFlip");
+		p->frag_coord_flip = flip ? (float *)((uint8_t *)p->unif_fbuffer + backend_param_resource_index(flip) * 4) : NULL;
 	}
 
 	// Analyzing vertex shader
-	cnt = sceGxmProgramGetParameterCount(p->vshader->prog);
+	cnt = backend_program_parameter_count(p->vshader->prog);
 	_ptr = vglProgramGetParameterBase(p->vshader->prog);
 	ptr = _ptr;
 	for (i = 0; i < cnt; i++) {
 		SceGxmProgramParameter *param = (SceGxmProgramParameter *)ptr;
-		SceGxmParameterCategory cat = sceGxmProgramParameterGetCategory(param);
+		SceGxmParameterCategory cat = backend_param_category(param);
 		if (cat == SCE_GXM_PARAMETER_CATEGORY_ATTRIBUTE) {
 			p->attr_num++;
-		} else if (cat == SCE_GXM_PARAMETER_CATEGORY_SAMPLER || (cat == SCE_GXM_PARAMETER_CATEGORY_UNIFORM && sceGxmProgramParameterGetContainerIndex(param) == UBOS_NUM)) {
+		} else if (cat == SCE_GXM_PARAMETER_CATEGORY_SAMPLER || (cat == SCE_GXM_PARAMETER_CATEGORY_UNIFORM && backend_param_container_index(param) == UBOS_NUM)) {
 			p->vert_uniforms_num++;
 		} else if (cat == SCE_GXM_PARAMETER_CATEGORY_UNIFORM_BUFFER) {
 			ubo *u = (ubo *)vglMalloc(sizeof(ubo));
 			u->chain = p->vert_ubos;
-			u->idx = sceGxmProgramParameterGetResourceIndex(param);
+			u->idx = backend_param_resource_index(param);
 			u->ptr = (const SceGxmProgramParameter *)get_block_details(p->vshader, param);
 			u->bind = 0;
 			u->alias = has_block_alias(p->frag_ubos, ((block_uniform *)u->ptr)->name);
@@ -1625,29 +1625,29 @@ void glLinkProgram(GLuint progr) {
 		ptr = _ptr;
 		for (i = 0; i < cnt; i++) {
 			SceGxmProgramParameter *param = (SceGxmProgramParameter *)ptr;
-			SceGxmParameterCategory cat = sceGxmProgramParameterGetCategory(param);
+			SceGxmParameterCategory cat = backend_param_category(param);
 			if (cat == SCE_GXM_PARAMETER_CATEGORY_SAMPLER) {
-				uint8_t texunit_idx = sceGxmProgramParameterGetResourceIndex(param) + 1;
+				uint8_t texunit_idx = backend_param_resource_index(param) + 1;
 				if (p->max_vert_texunit_idx < texunit_idx) {
 					p->max_vert_texunit_idx = texunit_idx;
 				}
 				uniform *u = &p->vert_uniforms[j++];
 				u->ptr = param;
-				u->type = sceGxmProgramParameterIsSamplerCube(param) ? UNIFORM_CUBE_SAMPLER : UNIFORM_SAMPLER;
+				u->type = backend_param_is_sampler_cube(param) ? UNIFORM_CUBE_SAMPLER : UNIFORM_SAMPLER;
 				u->sampler_index = 0;
 				p->vert_texunits[texunit_idx - 1] = u;
-			} else if (cat == SCE_GXM_PARAMETER_CATEGORY_UNIFORM && sceGxmProgramParameterGetContainerIndex(param) == UBOS_NUM) {
+			} else if (cat == SCE_GXM_PARAMETER_CATEGORY_UNIFORM && backend_param_container_index(param) == UBOS_NUM) {
 				uniform *u = &p->vert_uniforms[j++];
 				u->ptr = param;
 				u->type = UNIFORM_DATA;
-				u->vptr = (uint8_t *)p->unif_vbuffer + sceGxmProgramParameterGetResourceIndex(param) * 4;
-				u->fptr = get_uniform_alias_data_ptr(p->frag_uniforms, p->frag_uniforms_num, sceGxmProgramParameterGetName(param));
+				u->vptr = (uint8_t *)p->unif_vbuffer + backend_param_resource_index(param) * 4;
+				u->fptr = get_uniform_alias_data_ptr(p->frag_uniforms, p->frag_uniforms_num, backend_param_name(param));
 			}
 			ptr += 4;
 		}
 #ifdef HAVE_FFP_SHADER_SUPPORT
 		for (int i = 0; i < FFP_BINDS_NUM; i++) {
-			SceGxmProgramParameter *param = sceGxmProgramFindParameterByName(p->vshader->prog, ffp_bind_names[i]);
+			SceGxmProgramParameter *param = backend_program_find_parameter_by_name(p->vshader->prog, ffp_bind_names[i]);
 			if (param) {
 				for (int j = 0; j < p->vert_uniforms_num; j++) {
 					if (p->vert_uniforms[j].ptr == param) {
@@ -1752,7 +1752,7 @@ GLint glGetUniformLocation(GLuint prog, const GLchar *name) {
 	char tmp[64];
 	char *start = strstr(name, "[");
 	// Members of structs have names like lights[0].color
-	if (start && !sceGxmProgramFindParameterByName(p->vshader->prog, name) && !sceGxmProgramFindParameterByName(p->fshader->prog, name)) {
+	if (start && !backend_program_find_parameter_by_name(p->vshader->prog, name) && !backend_program_find_parameter_by_name(p->fshader->prog, name)) {
 		strcpy(tmp, name);
 		start = tmp + (start - name);
 		name = tmp;
@@ -1777,16 +1777,16 @@ GLint glGetUniformLocation(GLuint prog, const GLchar *name) {
 	} else if (!strcmp(name, "sampler")) {
 		cg_name = "_sampler";
 	}
-	if (cg_name && !sceGxmProgramFindParameterByName(p->vshader->prog, name) && !sceGxmProgramFindParameterByName(p->fshader->prog, name)) {
+	if (cg_name && !backend_program_find_parameter_by_name(p->vshader->prog, name) && !backend_program_find_parameter_by_name(p->fshader->prog, name)) {
 		name = cg_name;
 	}
 
 	// Checking if parameter is a vertex or fragment related one
 	uniform *j;
 	uint32_t cnt;
-	const SceGxmProgramParameter *u = sceGxmProgramFindParameterByName(p->vshader->prog, name);
+	const SceGxmProgramParameter *u = backend_program_find_parameter_by_name(p->vshader->prog, name);
 	if (u == NULL) {
-		u = sceGxmProgramFindParameterByName(p->fshader->prog, name);
+		u = backend_program_find_parameter_by_name(p->fshader->prog, name);
 		if (u == NULL) {
 			return -1;
 		} else {
@@ -1826,9 +1826,9 @@ GLint glGetUniformLocation(GLuint prog, const GLchar *name) {
  * vita-shaderc places plain uniforms as std140 does: the elements of float and vec2 arrays and the columns of
  * mat2 are 16 bytes apart. Such a parameter has four components, although the call gives only one or two.
  */
-#define UNIFORM_HAS_GAPS(u, size) ((size) < 3 && sceGxmProgramParameterGetComponentCount((u)->ptr) == 4)
+#define UNIFORM_HAS_GAPS(u, size) ((size) < 3 && backend_param_component_count((u)->ptr) == 4)
 static void set_uniform_data(const uniform *u, uint8_t *dst, int offs, uint32_t count, uint32_t size, const void *data, SceGxmParameterType type) {
-	const SceGxmParameterType dst_type = sceGxmProgramParameterGetType(u->ptr);
+	const SceGxmParameterType dst_type = backend_param_type(u->ptr);
 	if (UNIFORM_HAS_GAPS(u, size)) {
 		dst += 16 * offs;
 		for (uint32_t i = 0; i < count; i++) {
@@ -1841,7 +1841,7 @@ static void set_uniform_data(const uniform *u, uint8_t *dst, int offs, uint32_t 
 
 #define vgl_fill_uniform_data(p, type, size, count) { \
 	if (count == 1 && size >= 1 && size <= 4 && offs == 0 && (type == SCE_GXM_PARAMETER_TYPE_F32 || type == SCE_GXM_PARAMETER_TYPE_S32)) { \
-		const SceGxmParameterType dst_type = sceGxmProgramParameterGetType(u->ptr); \
+		const SceGxmParameterType dst_type = backend_param_type(u->ptr); \
 		if (dst_type == type) { \
 			if (u->vptr) { \
 				__builtin_memcpy(u->vptr, p, size * sizeof(uint32_t)); \
@@ -1931,12 +1931,12 @@ static int read_uniform(GLuint prog, GLint location, double *values) {
 
 	// Matrices are arrays of columns
 	const uint8_t *src = (const uint8_t *)(u->vptr ? u->vptr : u->fptr);
-	const SceGxmParameterType type = sceGxmProgramParameterGetType(u->ptr);
-	int size = sceGxmProgramParameterGetComponentCount(u->ptr), columns = 1;
+	const SceGxmParameterType type = backend_param_type(u->ptr);
+	int size = backend_param_component_count(u->ptr), columns = 1;
 	const shader *owner = u->vptr ? p->vshader : p->fshader;
 	for (matrix_uniform *m = owner->mat; m; m = (matrix_uniform *)m->chain) {
 		if (m->ptr == u->ptr) {
-			columns = min(sceGxmProgramParameterGetArraySize(u->ptr), size);
+			columns = min(backend_param_array_size(u->ptr), size);
 		}
 	}
 	int width = type == SCE_GXM_PARAMETER_TYPE_F32 || type == SCE_GXM_PARAMETER_TYPE_S32 || type == SCE_GXM_PARAMETER_TYPE_U32 ? 4 : (type == SCE_GXM_PARAMETER_TYPE_U8 || type == SCE_GXM_PARAMETER_TYPE_S8 ? 1 : 2);
@@ -2845,11 +2845,11 @@ GLint glGetAttribLocation(GLuint prog, const GLchar *name) {
 	}
 #endif
 	program *p = &vgl_progs[prog - 1];
-	const SceGxmProgramParameter *param = sceGxmProgramFindParameterByName(p->vshader->prog, name);
-	if (param == NULL || sceGxmProgramParameterGetCategory(param) != SCE_GXM_PARAMETER_CATEGORY_ATTRIBUTE) {
+	const SceGxmProgramParameter *param = backend_program_find_parameter_by_name(p->vshader->prog, name);
+	if (param == NULL || backend_param_category(param) != SCE_GXM_PARAMETER_CATEGORY_ATTRIBUTE) {
 		return -1;
 	}
-	uint32_t index = sceGxmProgramParameterGetResourceIndex(param);
+	uint32_t index = backend_param_resource_index(param);
 
 	// Return requested attribute location
 	for (int i = 0; i < p->attr_highest_idx; i++) {
@@ -2878,21 +2878,21 @@ void glGetActiveAttrib(GLuint prog, GLuint index, GLsizei bufSize, GLsizei *leng
 	}
 #endif
 
-	int i, cnt = sceGxmProgramGetParameterCount(p->vshader->prog);
+	int i, cnt = backend_program_parameter_count(p->vshader->prog);
 	uint32_t *ptr = vglProgramGetParameterBase(p->vshader->prog);
 	SceGxmProgramParameter *param;
 	for (i = 0; i < cnt; i++) {
 		param = (SceGxmProgramParameter *)ptr;
-		if (sceGxmProgramParameterGetCategory(param) == SCE_GXM_PARAMETER_CATEGORY_ATTRIBUTE && (sceGxmProgramParameterGetResourceIndex(param) / 4) == index) {
+		if (backend_param_category(param) == SCE_GXM_PARAMETER_CATEGORY_ATTRIBUTE && (backend_param_resource_index(param) / 4) == index) {
 			break;
 		}
 		ptr += 4;
 	}
 
 	// Copying attribute name
-	const char *pname = sceGxmProgramParameterGetName(param);
+	const char *pname = backend_param_name(param);
 	const param_type *known = get_param_type(p->vshader, param);
-	*type = known ? known->type : gxm_attr_type_to_gl(sceGxmProgramParameterGetComponentCount(param), sceGxmProgramParameterGetArraySize(param));
+	*type = known ? known->type : gxm_attr_type_to_gl(backend_param_component_count(param), backend_param_array_size(param));
 	*size = 1;
 	if (bufSize == 0) {
 		if (length) {
@@ -2929,17 +2929,17 @@ void glGetActiveUniform(GLuint prog, GLuint index, GLsizei bufSize, GLsizei *len
 	}
 
 	// Detecting uniform type
-	const char *pname = sceGxmProgramParameterGetName(u->ptr);
+	const char *pname = backend_param_name(u->ptr);
 	const param_type *known = get_param_type(index >= p->vert_uniforms_num ? p->fshader : p->vshader, u->ptr);
 	if (known) {
 		*size = known->size;
 		*type = known->type;
-	} else if (sceGxmProgramParameterGetCategory(u->ptr) == SCE_GXM_PARAMETER_CATEGORY_SAMPLER) {
-		*type = sceGxmProgramParameterIsSamplerCube(u->ptr) ? GL_SAMPLER_CUBE : GL_SAMPLER_2D;
+	} else if (backend_param_category(u->ptr) == SCE_GXM_PARAMETER_CATEGORY_SAMPLER) {
+		*type = backend_param_is_sampler_cube(u->ptr) ? GL_SAMPLER_CUBE : GL_SAMPLER_2D;
 		*size = 1;
 	} else {
-		*size = sceGxmProgramParameterGetArraySize(u->ptr);
-		*type = gxm_unif_type_to_gl(sceGxmProgramParameterGetType(u->ptr), sceGxmProgramParameterGetComponentCount(u->ptr), size);
+		*size = backend_param_array_size(u->ptr);
+		*type = gxm_unif_type_to_gl(backend_param_type(u->ptr), backend_param_component_count(u->ptr), size);
 		if (*type >= GL_FLOAT_VEC2 && *type <= GL_FLOAT_VEC4 && *size > 1) {
 			matrix_uniform *m = p->vshader->mat;
 			while (m) {
@@ -3005,7 +3005,7 @@ void vglBindAttribLocation(GLuint prog, GLuint index, const GLchar *name, const 
 	SceGxmVertexStream *streams = &p->stream[index];
 
 	// Looking for desired parameter in requested program
-	const SceGxmProgramParameter *param = sceGxmProgramFindParameterByName(p->vshader->prog, name);
+	const SceGxmProgramParameter *param = backend_program_find_parameter_by_name(p->vshader->prog, name);
 	if (param == NULL) {
 		return;
 	}
@@ -3035,7 +3035,7 @@ void vglBindAttribLocation(GLuint prog, GLuint index, const GLchar *name, const 
 
 	// Setting various info about the stream
 	attributes->componentCount = num;
-	attributes->regIndex = sceGxmProgramParameterGetResourceIndex(param);
+	attributes->regIndex = backend_param_resource_index(param);
 	streams->stride = bpe * num;
 	streams->indexSource = SCE_GXM_INDEX_SOURCE_INDEX_16BIT;
 	p->attr_mode = VGL_ATTRIB_UNPACKED;
@@ -3051,7 +3051,7 @@ GLint vglBindPackedAttribLocation(GLuint prog, const GLchar *name, const GLuint 
 	SceGxmVertexStream *streams = &p->stream[0];
 
 	// Looking for desired parameter in requested program
-	const SceGxmProgramParameter *param = sceGxmProgramFindParameterByName(p->vshader->prog, name);
+	const SceGxmProgramParameter *param = backend_program_find_parameter_by_name(p->vshader->prog, name);
 	if (param == NULL) {
 		return GL_FALSE;
 	}
@@ -3081,7 +3081,7 @@ GLint vglBindPackedAttribLocation(GLuint prog, const GLchar *name, const GLuint 
 
 	// Setting various info about the stream
 	attributes->componentCount = num;
-	attributes->regIndex = sceGxmProgramParameterGetResourceIndex(param);
+	attributes->regIndex = backend_param_resource_index(param);
 	streams->stride = stride ? stride : bpe * num;
 	streams->indexSource = SCE_GXM_INDEX_SOURCE_INDEX_16BIT;
 	p->attr_mode = VGL_ATTRIB_PACKED;
@@ -3133,7 +3133,7 @@ void vglVertexAttribPointer(GLuint index, GLint size, GLenum type, GLboolean nor
 	}
 
 	// Setting vertex stream to passed index in sceGxm
-	sceGxmSetVertexStream(gxm_context, index, ptr);
+	backend_set_vertex_stream(index, ptr);
 #endif
 }
 
@@ -3142,7 +3142,7 @@ void vglVertexAttribPointerMapped(GLuint index, const GLvoid *pointer) {
 
 #ifdef ENABLE_LEGACY_PIPELINE
 	// Setting vertex stream to passed index in sceGxm
-	sceGxmSetVertexStream(gxm_context, index, pointer);
+	backend_set_vertex_stream(index, pointer);
 #endif
 }
 
@@ -3230,6 +3230,6 @@ void vglShaderGxpBinary(GLsizei count, const GLuint *handles, const void *binary
 	s->size = length;
 	s->prog = (SceGxmProgram *)vglMalloc(s->size);
 	vgl_fast_memcpy((SceGxmProgram *)s->prog, binary, s->size);
-	sceGxmShaderPatcherRegisterProgram(gxm_shader_patcher, s->prog, &s->id);
-	s->unif_buf_size = sceGxmProgramGetDefaultUniformBufferSize(s->prog);
+	backend_register_program(s->prog, &s->id);
+	s->unif_buf_size = backend_program_default_uniforms_size(s->prog);
 }

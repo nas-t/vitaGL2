@@ -92,9 +92,4 @@ void drain_garbage_collector(void); // Frees everything at once. Only after wait
 // Frees a shader as soon as the GPU does not run it anymore
 void retire_program(SceGxmShaderPatcherId id, const SceGxmProgram *prog);
 
-// Waiting for the GPU, see gxm.c
-GLboolean is_scene_open(void); // Is there a scene the GPU has not got yet?
-void wait_for_gpu(void); // Waits for all scenes that have ended, not for the open one
-void wait_for_transfers(void); // Waits for sceGxmTransfer operations
-
 #endif

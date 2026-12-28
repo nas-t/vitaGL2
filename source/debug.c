@@ -29,11 +29,11 @@ void glPushGroupMarker(GLsizei length, const GLchar *marker) {
 		vgl_log("%s:%d %s: Debug marker too long (%u). It will be truncated to 64 characters.\n", __FILE__, __LINE__, __func__, len);
 	}
 #endif
-	sceGxmPushUserMarker(gxm_context, marker);
+	backend_push_user_marker(marker);
 }
 
 void glPopGroupMarker(void) {
-	sceGxmPopUserMarker(gxm_context);
+	backend_pop_user_marker();
 }
 
 #ifdef HAVE_DEBUG_INTERFACE
@@ -142,10 +142,10 @@ void vgl_debugger_draw(uint32_t *fb) {
 			percentage = 100.f * ((float)vgl_circular_pool_global_peak / (circular_data_pool_size / gxm_display_buffer_count));
 			vgl_debugger_draw_string_format(5, dbg_y += 20, vgl_debugger_get_color_by_percentage(percentage), "Circular Pool Peak Usage: %lu Bytes (%.0f%%)", vgl_circular_pool_global_peak, percentage);
 #endif
-			vgl_debugger_draw_string_format(5, dbg_y += y_disp, 0xFFFFFFFF, "SP Buffer Mem Usage: %luKBs", sceGxmShaderPatcherGetBufferMemAllocated(gxm_shader_patcher) / 1024);
-			vgl_debugger_draw_string_format(5, dbg_y += y_disp, 0xFFFFFFFF, "SP Fragment USSE Mem Usage: %luKBs", sceGxmShaderPatcherGetFragmentUsseMemAllocated(gxm_shader_patcher) / 1024);
-			vgl_debugger_draw_string_format(5, dbg_y += y_disp, 0xFFFFFFFF, "SP Vertex USSE Mem Usage: %luKBs", sceGxmShaderPatcherGetVertexUsseMemAllocated(gxm_shader_patcher) / 1024);
-			vgl_debugger_draw_string_format(5, dbg_y += y_disp, 0xFFFFFFFF, "SP Host Mem Usage: %luKBs", sceGxmShaderPatcherGetHostMemAllocated(gxm_shader_patcher) / 1024);
+			vgl_debugger_draw_string_format(5, dbg_y += y_disp, 0xFFFFFFFF, "SP Buffer Mem Usage: %luKBs", backend_get_buffer_mem_allocated() / 1024);
+			vgl_debugger_draw_string_format(5, dbg_y += y_disp, 0xFFFFFFFF, "SP Fragment USSE Mem Usage: %luKBs", backend_get_fragment_usse_mem_allocated() / 1024);
+			vgl_debugger_draw_string_format(5, dbg_y += y_disp, 0xFFFFFFFF, "SP Vertex USSE Mem Usage: %luKBs", backend_get_vertex_usse_mem_allocated() / 1024);
+			vgl_debugger_draw_string_format(5, dbg_y += y_disp, 0xFFFFFFFF, "SP Host Mem Usage: %luKBs", backend_get_host_mem_allocated() / 1024);
 			percentage = 100.f * razor_metrics.gpu_activity_duration_time / razor_metrics.frame_duration;
 			vgl_debugger_draw_string_format(5, dbg_y += y_disp, vgl_debugger_get_color_by_percentage(percentage), "GPU activity: %dus (%.0f%%)", razor_metrics.gpu_activity_duration_time, percentage);
 			vgl_debugger_draw_string_format(5, dbg_y += y_disp, razor_metrics.partial_render ? 0xFF0000FF : 0xFFFFFFFF, "Partial Rendering: %s", razor_metrics.partial_render ? "Yes" : "No");

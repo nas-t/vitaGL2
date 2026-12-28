@@ -466,17 +466,17 @@ void adjust_color_material_state() {
 
 void reload_vertex_uniforms_and_attributes(int *vertex_params, int *vertex_attributes) {
 	vgl_memset(vertex_params, -1, VERTEX_UNIFORMS_NUM * sizeof(int));
-	int cnt = sceGxmProgramGetParameterCount(ffp_vertex_program);
+	int cnt = backend_program_parameter_count(ffp_vertex_program);
 	uint32_t *ptr = vglProgramGetParameterBase(ffp_vertex_program);
 	for (int i = 0; i < cnt; i++) {
 		SceGxmProgramParameter *p = (SceGxmProgramParameter *)ptr;
-		SceGxmParameterCategory cat = sceGxmProgramParameterGetCategory(p);
+		SceGxmParameterCategory cat = backend_param_category(p);
 		switch (cat) {
 		case SCE_GXM_PARAMETER_CATEGORY_UNIFORM:
-			vertex_params[sceGxmProgramParameterGetName(p)[0] - 'A'] = sceGxmProgramParameterGetResourceIndex(p) * 4;
+			vertex_params[backend_param_name(p)[0] - 'A'] = backend_param_resource_index(p) * 4;
 			break;
 		case SCE_GXM_PARAMETER_CATEGORY_ATTRIBUTE:
-			vertex_attributes[sceGxmProgramParameterGetName(p)[0] - 'N'] = sceGxmProgramParameterGetResourceIndex(p);
+			vertex_attributes[backend_param_name(p)[0] - 'N'] = backend_param_resource_index(p);
 			break;
 		default:
 			break;
@@ -489,12 +489,12 @@ void reload_vertex_uniforms_and_attributes(int *vertex_params, int *vertex_attri
 
 void reload_fragment_uniforms(int *fragment_params) {
 	vgl_memset(fragment_params, -1, FRAGMENT_UNIFORMS_NUM * sizeof(int));
-	int cnt = sceGxmProgramGetParameterCount(ffp_fragment_program);
+	int cnt = backend_program_parameter_count(ffp_fragment_program);
 	uint32_t *ptr = vglProgramGetParameterBase(ffp_fragment_program);
 	for (int i = 0; i < cnt; i++) {
 		SceGxmProgramParameter *p = (SceGxmProgramParameter *)ptr;
-		if (sceGxmProgramParameterGetCategory(p) == SCE_GXM_PARAMETER_CATEGORY_UNIFORM) {
-			fragment_params[sceGxmProgramParameterGetName(p)[0] - 'A'] = sceGxmProgramParameterGetResourceIndex(p) * 4;
+		if (backend_param_category(p) == SCE_GXM_PARAMETER_CATEGORY_UNIFORM) {
+			fragment_params[backend_param_name(p)[0] - 'A'] = backend_param_resource_index(p) * 4;
 		}
 		ptr += 4;
 	}
@@ -866,8 +866,8 @@ uint8_t reload_ffp_shaders(SceGxmVertexAttribute *attrs, SceGxmVertexStream *str
 			sceIoWrite(f, ffp_vertex_program, size);
 			sceIoClose(f);
 		}
-		sceGxmShaderPatcherRegisterProgram(gxm_shader_patcher, ffp_vertex_program, &ffp_vertex_program_id);
-		ffp_vertex_unif_buf_size = sceGxmProgramGetDefaultUniformBufferSize(ffp_vertex_program);
+		backend_register_program(ffp_vertex_program, &ffp_vertex_program_id);
+		ffp_vertex_unif_buf_size = backend_program_default_uniforms_size(ffp_vertex_program);
 		ffp_vertex_unif_buf = vglMalloc(ffp_vertex_unif_buf_size);
 
 		// Adding new shader to RAM cache
@@ -1154,8 +1154,8 @@ uint8_t reload_ffp_shaders(SceGxmVertexAttribute *attrs, SceGxmVertexStream *str
 			sceIoWrite(f, ffp_fragment_program, size);
 			sceIoClose(f);
 		}
-		sceGxmShaderPatcherRegisterProgram(gxm_shader_patcher, ffp_fragment_program, &ffp_fragment_program_id);
-		ffp_fragment_unif_buf_size = sceGxmProgramGetDefaultUniformBufferSize(ffp_fragment_program);
+		backend_register_program(ffp_fragment_program, &ffp_fragment_program_id);
+		ffp_fragment_unif_buf_size = backend_program_default_uniforms_size(ffp_fragment_program);
 		if (ffp_fragment_unif_buf_size) {
 			ffp_fragment_unif_buf = vglMalloc(ffp_fragment_unif_buf_size);
 		} else {
@@ -1204,8 +1204,8 @@ uint8_t reload_ffp_shaders(SceGxmVertexAttribute *attrs, SceGxmVertexStream *str
 #endif
 	}
 
-	sceGxmSetVertexProgram(gxm_context, ffp_vertex_program_patched);
-	sceGxmSetFragmentProgram(gxm_context, ffp_fragment_program_patched);
+	backend_set_vertex_program(ffp_vertex_program_patched);
+	backend_set_fragment_program(ffp_fragment_program_patched);
 
 	// Recalculating MVP matrix if necessary
 	if (mvp_modified) {
@@ -1402,7 +1402,7 @@ void _glDrawArrays_FixedFunctionIMPL(GLint first, GLsizei count) {
 			vglSetTexMipmapCount(&tex->gxm_tex, tex->use_mips ? tex->mip_count : 0);
 			tex->overridden = GL_FALSE;
 		}
-		sceGxmSetFragmentTexture(gxm_context, i, &tex->gxm_tex);
+		backend_set_fragment_texture(i, &tex->gxm_tex);
 	}
 	
 	// Preparing materials temp buffer if lights are enabled
@@ -1494,7 +1494,7 @@ void _glDrawArrays_FixedFunctionIMPL(GLint first, GLsizei count) {
 #endif
 				}
 			}
-			sceGxmSetVertexStream(gxm_context, j++, ptr);
+			backend_set_vertex_stream(j++, ptr);
 		}
 	}
 #ifdef HAVE_PROFILING
@@ -1533,7 +1533,7 @@ void _glMultiDrawArrays_FixedFunctionIMPL(SceGxmPrimitiveType gxm_p, uint16_t *i
 			vglSetTexMipmapCount(&tex->gxm_tex, tex->use_mips ? tex->mip_count : 0);
 			tex->overridden = GL_FALSE;
 		}
-		sceGxmSetFragmentTexture(gxm_context, i, &tex->gxm_tex);
+		backend_set_fragment_texture(i, &tex->gxm_tex);
 	}
 	
 	// Preparing materials temp buffer if lights are enabled
@@ -1642,9 +1642,9 @@ void _glMultiDrawArrays_FixedFunctionIMPL(SceGxmPrimitiveType gxm_p, uint16_t *i
 	
 	for (int i = 0; i < drawcount; i++) {
 		for (int z = 0; z < j; z++) {
-			sceGxmSetVertexStream(gxm_context, z, ptrs[z] + (first[i] - lowest) * strides[z]);
+			backend_set_vertex_stream(z, ptrs[z] + (first[i] - lowest) * strides[z]);
 		}
-		sceGxmDraw(gxm_context, gxm_p, SCE_GXM_INDEX_FORMAT_U16, idx_ptr, count[i]);
+		backend_draw(gxm_p, SCE_GXM_INDEX_FORMAT_U16, idx_ptr, count[i]);
 	}
 #ifdef HAVE_PROFILING
 	ffp_draw_profiler_cnt += sceKernelGetProcessTimeLow() - draw_start;
@@ -1743,7 +1743,7 @@ void _glDrawElements_FixedFunctionIMPL(uint16_t *idx_buf, GLsizei count, uint32_
 			vglSetTexMipmapCount(&tex->gxm_tex, tex->use_mips ? tex->mip_count : 0);
 			tex->overridden = GL_FALSE;
 		}
-		sceGxmSetFragmentTexture(gxm_context, i, &tex->gxm_tex);
+		backend_set_fragment_texture(i, &tex->gxm_tex);
 	}
 
 	// Preparing materials temp buffer if lights are enabled
@@ -1818,7 +1818,7 @@ void _glDrawElements_FixedFunctionIMPL(uint16_t *idx_buf, GLsizei count, uint32_
 #endif
 			}
 		}
-		sceGxmSetVertexStream(gxm_context, i, ptr);
+		backend_set_vertex_stream(i, ptr);
 	}
 #ifdef HAVE_PROFILING
 	ffp_draw_profiler_cnt += sceKernelGetProcessTimeLow() - draw_start;
@@ -2831,7 +2831,7 @@ void glEnd(void) {
 				vglSetTexMipmapCount(&tex->gxm_tex, tex->use_mips ? tex->mip_count : 0);
 				tex->overridden = GL_FALSE;
 			}
-			sceGxmSetFragmentTexture(gxm_context, i, &tex->gxm_tex);
+			backend_set_fragment_texture(i, &tex->gxm_tex);
 		}
 	} else if (texture_units[0].state) { // Texturing usage
 		ffp_vertex_attrib_state = (1 << FFP_ATTRIB_POSITION) | (1 << FFP_ATTRIB_TEX0) | (1 << FFP_ATTRIB_COLOR);
@@ -2863,7 +2863,7 @@ void glEnd(void) {
 			vglSetTexMipmapCount(&tex->gxm_tex, tex->use_mips ? tex->mip_count : 0);
 			tex->overridden = GL_FALSE;
 		}
-		sceGxmSetFragmentTexture(gxm_context, 0, &tex->gxm_tex);
+		backend_set_fragment_texture(0, &tex->gxm_tex);
 	} else { // No texturing usage
 		ffp_vertex_attrib_state = (1 << FFP_ATTRIB_POSITION) | (1 << FFP_ATTRIB_COLOR);
 		if (zero_lights) {
@@ -2878,7 +2878,7 @@ void glEnd(void) {
 
 	// Uploading vertex streams and performing the draw
 	for (int i = 0; i < ffp_vertex_num_params; i++) {
-		sceGxmSetVertexStream(gxm_context, i, legacy_pool);
+		backend_set_vertex_stream(i, legacy_pool);
 	}
 
 	uint16_t *ptr;
@@ -2908,7 +2908,7 @@ void glEnd(void) {
 		break;
 	}
 
-	sceGxmDraw(gxm_context, prim, SCE_GXM_INDEX_FORMAT_U16, ptr, index_count);
+	backend_draw(prim, SCE_GXM_INDEX_FORMAT_U16, ptr, index_count);
 
 	// Moving legacy pool address offset
 	if (texture_units[1].state) {

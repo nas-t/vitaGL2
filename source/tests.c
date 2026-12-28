@@ -66,14 +66,14 @@ GLboolean alpha_test_state = GL_FALSE; // Current state for GL_ALPHA_TEST
 
 inline __attribute__((always_inline)) void change_depth_write(SceGxmDepthWriteMode mode) {
 	// Change depth write mode for both front and back primitives
-	sceGxmSetFrontDepthWriteEnable(gxm_context, mode);
-	sceGxmSetBackDepthWriteEnable(gxm_context, mode);
+	backend_set_front_depth_write_enable(mode);
+	backend_set_back_depth_write_enable(mode);
 }
 
 inline __attribute__((always_inline)) void change_depth_func() {
 	// Setting depth function for both front and back primitives
-	sceGxmSetFrontDepthFunc(gxm_context, depth_test_state ? depth_func : SCE_GXM_DEPTH_FUNC_ALWAYS);
-	sceGxmSetBackDepthFunc(gxm_context, depth_test_state ? depth_func : SCE_GXM_DEPTH_FUNC_ALWAYS);
+	backend_set_front_depth_func(depth_test_state ? depth_func : SCE_GXM_DEPTH_FUNC_ALWAYS);
+	backend_set_back_depth_func(depth_test_state ? depth_func : SCE_GXM_DEPTH_FUNC_ALWAYS);
 
 	// Calling an update for the depth write mode
 	change_depth_write((depth_mask_state && depth_test_state) ? SCE_GXM_DEPTH_WRITE_ENABLED : SCE_GXM_DEPTH_WRITE_DISABLED);
@@ -99,7 +99,7 @@ inline __attribute__((always_inline)) void validate_depth_test() {
 inline __attribute__((always_inline)) void invalidate_viewport() {
 	// Invalidating current viewport
 	if (is_rendering_display) {
-		vglSetViewport(gxm_context, fullscreen_x_port, fullscreen_x_scale, fullscreen_y_port, fullscreen_y_scale, fullscreen_z_port, fullscreen_z_scale);
+		backend_set_viewport(fullscreen_x_port, fullscreen_x_scale, fullscreen_y_port, fullscreen_y_scale, fullscreen_z_port, fullscreen_z_scale);
 	} else {
 		skip_viewport_override = GL_TRUE;
 		glViewport(0, 0, in_use_framebuffer->width, in_use_framebuffer->height);
@@ -109,7 +109,7 @@ inline __attribute__((always_inline)) void invalidate_viewport() {
 inline __attribute__((always_inline)) void validate_viewport() {
 	// Restoring original viewport
 	if (is_rendering_display) {
-		vglSetViewport(gxm_context, x_port, x_scale, y_port, y_scale, z_port, z_scale);
+		backend_set_viewport(x_port, x_scale, y_port, y_scale, z_port, z_scale);
 	} else {
 		skip_viewport_override = GL_TRUE;
 		glViewport(gl_viewport.x, gl_viewport.y, gl_viewport.w, gl_viewport.h);
@@ -119,13 +119,13 @@ inline __attribute__((always_inline)) void validate_viewport() {
 inline __attribute__((always_inline)) void refresh_stencil_settings() {
 	if (stencil_test_state) {
 		// Setting stencil function for both front and back primitives
-		sceGxmSetFrontStencilFunc(gxm_context,
+		backend_set_front_stencil_func(
 			stencil_func_front,
 			stencil_fail_front,
 			depth_fail_front,
 			depth_pass_front,
 			stencil_mask_front, stencil_mask_front_write);
-		sceGxmSetBackStencilFunc(gxm_context,
+		backend_set_back_stencil_func(
 			stencil_func_back,
 			stencil_fail_back,
 			depth_fail_back,
@@ -133,16 +133,16 @@ inline __attribute__((always_inline)) void refresh_stencil_settings() {
 			stencil_mask_back, stencil_mask_back_write);
 
 		// Setting stencil ref for both front and back primitives
-		sceGxmSetFrontStencilRef(gxm_context, stencil_ref_front);
-		sceGxmSetBackStencilRef(gxm_context, stencil_ref_back);
+		backend_set_front_stencil_ref(stencil_ref_front);
+		backend_set_back_stencil_ref(stencil_ref_back);
 	} else {
-		sceGxmSetFrontStencilFunc(gxm_context,
+		backend_set_front_stencil_func(
 			SCE_GXM_STENCIL_FUNC_ALWAYS,
 			SCE_GXM_STENCIL_OP_KEEP,
 			SCE_GXM_STENCIL_OP_KEEP,
 			SCE_GXM_STENCIL_OP_KEEP,
 			0, 0);
-		sceGxmSetBackStencilFunc(gxm_context,
+		backend_set_back_stencil_func(
 			SCE_GXM_STENCIL_FUNC_ALWAYS,
 			SCE_GXM_STENCIL_OP_KEEP,
 			SCE_GXM_STENCIL_OP_KEEP,
@@ -257,12 +257,12 @@ void update_scissor_test() {
 	const float scissor_depth = 1.0f;
 
 	// Setting current vertex program to clear screen one and fragment program to scissor test one
-	sceGxmSetVertexProgram(gxm_context, clear_vertex_program_patched);
-	sceGxmSetFragmentProgram(gxm_context, scissor_test_fragment_program);
+	backend_set_vertex_program(clear_vertex_program_patched);
+	backend_set_fragment_program(scissor_test_fragment_program);
 
 	// Invalidating viewport and culling
 	invalidate_viewport();
-	sceGxmSetCullMode(gxm_context, SCE_GXM_CULL_NONE);
+	backend_set_cull_mode(SCE_GXM_CULL_NONE);
 	
 	uint32_t active_w, active_h;
 	if (is_rendering_display) {
@@ -292,7 +292,7 @@ void update_scissor_test() {
 
 #ifndef DISABLE_TILE_CLIPPER
 	// Invalidating internal tile based region clip
-	sceGxmSetRegionClip(gxm_context, SCE_GXM_REGION_CLIP_OUTSIDE, 0, 0, active_w - 1, active_h - 1);
+	backend_set_region_clip(SCE_GXM_REGION_CLIP_OUTSIDE, 0, 0, active_w - 1, active_h - 1);
 #endif
 	
 #ifdef STORE_DEPTH_STENCIL
@@ -309,34 +309,34 @@ void update_scissor_test() {
 		// Calculating scissor test region vertices
 		vector4f_convert_to_local_space(scissor_test_vertices, region.x, region.y, region.w, region.h);
 
-		sceGxmSetPrecomputedVertexState(gxm_context, &scissor_clear_vertex_state);
+		backend_set_precomputed_vertex_state(&scissor_clear_vertex_state);
 
 		// Cleaning stencil surface mask update bit on the whole screen
-		sceGxmSetFrontStencilFunc(gxm_context,
+		backend_set_front_stencil_func(
 			SCE_GXM_STENCIL_FUNC_NEVER,
 			SCE_GXM_STENCIL_OP_KEEP,
 			SCE_GXM_STENCIL_OP_KEEP,
 			SCE_GXM_STENCIL_OP_KEEP,
 			0, 0);
-		sceGxmSetBackStencilFunc(gxm_context,
+		backend_set_back_stencil_func(
 			SCE_GXM_STENCIL_FUNC_NEVER,
 			SCE_GXM_STENCIL_OP_KEEP,
 			SCE_GXM_STENCIL_OP_KEEP,
 			SCE_GXM_STENCIL_OP_KEEP,
 			0, 0);
-		sceGxmDrawPrecomputed(gxm_context, &clear_draw_state);
+		backend_draw_precomputed(&clear_draw_state);
 
-		sceGxmSetPrecomputedVertexState(gxm_context, NULL);
+		backend_set_precomputed_vertex_state(NULL);
 	}
 
 	// Setting stencil surface mask update bit on the scissor test region
-	sceGxmSetFrontStencilFunc(gxm_context,
+	backend_set_front_stencil_func(
 		SCE_GXM_STENCIL_FUNC_ALWAYS,
 		SCE_GXM_STENCIL_OP_KEEP,
 		SCE_GXM_STENCIL_OP_KEEP,
 		SCE_GXM_STENCIL_OP_KEEP,
 		0, 0);
-	sceGxmSetBackStencilFunc(gxm_context,
+	backend_set_back_stencil_func(
 		SCE_GXM_STENCIL_FUNC_ALWAYS,
 		SCE_GXM_STENCIL_OP_KEEP,
 		SCE_GXM_STENCIL_OP_KEEP,
@@ -344,11 +344,11 @@ void update_scissor_test() {
 		0, 0);
 
 	void *vertex_buffer;
-	sceGxmReserveVertexDefaultUniformBuffer(gxm_context, &vertex_buffer);
+	backend_reserve_vertex_default_uniforms(&vertex_buffer);
 	vglSetUniformData((uint8_t *)vertex_buffer + clear_position_offset, SCE_GXM_PARAMETER_TYPE_F32, 0, 1, 4, scissor_test_state ? &scissor_test_vertices->x : &clear_vertices->x, SCE_GXM_PARAMETER_TYPE_F32);
 	vglSetUniformData((uint8_t *)vertex_buffer + clear_depth_offset, SCE_GXM_PARAMETER_TYPE_F32, 0, 1, 1, &scissor_depth, SCE_GXM_PARAMETER_TYPE_F32);
 
-	sceGxmDrawPrecomputed(gxm_context, &clear_draw_state);
+	backend_draw_precomputed(&clear_draw_state);
 
 	// Restoring viewport and culling
 	validate_viewport();
@@ -360,10 +360,10 @@ void update_scissor_test() {
 #ifndef HAVE_UNFLIPPED_FBOS
 		if (!is_rendering_display) {
 			uint32_t y = region.gl_y > 0 ? region.gl_y : 0;
-			sceGxmSetRegionClip(gxm_context, SCE_GXM_REGION_CLIP_OUTSIDE, region.x, y, region.x + region.w - 1, y + region.h - 1);
+			backend_set_region_clip(SCE_GXM_REGION_CLIP_OUTSIDE, region.x, y, region.x + region.w - 1, y + region.h - 1);
 		} else
 #endif
-			sceGxmSetRegionClip(gxm_context, SCE_GXM_REGION_CLIP_OUTSIDE, region.x, region.y, region.x + region.w - 1, region.y + region.h - 1);
+			backend_set_region_clip(SCE_GXM_REGION_CLIP_OUTSIDE, region.x, region.y, region.x + region.w - 1, region.y + region.h - 1);
 	}
 #endif
 

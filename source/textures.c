@@ -956,8 +956,8 @@ static inline __attribute__((always_inline)) void _glTexImage2D_FlatIMPL(texture
 			// If we needed a temp memory for input data, we likely needed to turn our texture into pot, so we patch back original texture size into sceGxm descriptor
 			if (target_data != data) {
 				vgl_free(target_data);
-				sceGxmTextureSetWidth(&tex->gxm_tex, width);
-				sceGxmTextureSetHeight(&tex->gxm_tex, height);
+				backend_texture_set_width(&tex->gxm_tex, width);
+				backend_texture_set_height(&tex->gxm_tex, height);
 			}
 		}
 	} else if (tex->write_cb) {
@@ -1055,7 +1055,7 @@ static inline __attribute__((always_inline)) void _glTexSubImage2D(texture *tex,
 		finish_rendering_to(tex);
 		vgl_fast_memcpy(texture_data, tex->data, size);
 		gpu_free_texture_data(tex);
-		sceGxmTextureSetData(&tex->gxm_tex, texture_data);
+		backend_texture_set_data(&tex->gxm_tex, texture_data);
 		tex->data = texture_data;
 		tex->last_frame = OBJ_NOT_USED;
 #ifdef HAVE_TEX_CACHE
@@ -1708,8 +1708,8 @@ void _glCompressedTexImage2D(texture *tex, GLenum target, GLint level, GLenum in
 						// If we needed a temp memory for input data, we likely needed to turn our texture into pot, so we patch back original texture size into sceGxm descriptor
 						if (target_data != decompressed_data) {
 							vgl_free(target_data);
-							sceGxmTextureSetWidth(&tex->gxm_tex, width);
-							sceGxmTextureSetHeight(&tex->gxm_tex, height);
+							backend_texture_set_width(&tex->gxm_tex, width);
+							backend_texture_set_height(&tex->gxm_tex, height);
 						}
 					} else {
 						if (target == GL_TEXTURE_2D) {
@@ -2910,7 +2910,7 @@ void vglSetupTexture(GLenum target, void *data, SceGxmTextureFormat format, SceG
 	SceGxmTexture new_tex;
 	switch (type) {
 	case SCE_GXM_TEXTURE_SWIZZLED:
-		sceGxmTextureInitSwizzled(&new_tex, data, format, width, height, mip_count);
+		backend_texture_init_swizzled(&new_tex, data, format, width, height, mip_count);
 		break;
 	case SCE_GXM_TEXTURE_SWIZZLED_ARBITRARY:
 		vglInitSwizzledTexture(&new_tex, data, format, width, height, mip_count);
@@ -2919,7 +2919,7 @@ void vglSetupTexture(GLenum target, void *data, SceGxmTextureFormat format, SceG
 		vglInitLinearTexture(&new_tex, data, format, width, height, mip_count);
 		break;
 	case SCE_GXM_TEXTURE_TILED:
-		sceGxmTextureInitTiled(&new_tex, data, format, width, height, mip_count);
+		backend_texture_init_tiled(&new_tex, data, format, width, height, mip_count);
 		break;
 	case SCE_GXM_TEXTURE_CUBE:
 		vglInitCubeTexture(&new_tex, data, format, width, height, mip_count);

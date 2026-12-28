@@ -154,46 +154,46 @@ void update_polygon_offset() {
 	switch (polygon_mode_front) {
 	case SCE_GXM_POLYGON_MODE_TRIANGLE_LINE:
 		if (pol_offset_line) {
-			sceGxmSetFrontDepthBias(gxm_context, (int)pol_factor, (int)pol_units);
+			backend_set_front_depth_bias((int)pol_factor, (int)pol_units);
 		} else {
-			sceGxmSetFrontDepthBias(gxm_context, 0, 0);
+			backend_set_front_depth_bias(0, 0);
 		}
 		break;
 	case SCE_GXM_POLYGON_MODE_TRIANGLE_POINT:
 		if (pol_offset_point) {
-			sceGxmSetFrontDepthBias(gxm_context, (int)pol_factor, (int)pol_units);
+			backend_set_front_depth_bias((int)pol_factor, (int)pol_units);
 		} else {
-			sceGxmSetFrontDepthBias(gxm_context, 0, 0);
+			backend_set_front_depth_bias(0, 0);
 		}
 		break;
 	case SCE_GXM_POLYGON_MODE_TRIANGLE_FILL:
 		if (pol_offset_fill) {
-			sceGxmSetFrontDepthBias(gxm_context, (int)pol_factor, (int)pol_units);
+			backend_set_front_depth_bias((int)pol_factor, (int)pol_units);
 		} else {
-			sceGxmSetFrontDepthBias(gxm_context, 0, 0);
+			backend_set_front_depth_bias(0, 0);
 		}
 		break;
 	}
 	switch (polygon_mode_back) {
 	case SCE_GXM_POLYGON_MODE_TRIANGLE_LINE:
 		if (pol_offset_line) {
-			sceGxmSetBackDepthBias(gxm_context, (int)pol_factor, (int)pol_units);
+			backend_set_back_depth_bias((int)pol_factor, (int)pol_units);
 		} else {
-			sceGxmSetBackDepthBias(gxm_context, 0, 0);
+			backend_set_back_depth_bias(0, 0);
 		}
 		break;
 	case SCE_GXM_POLYGON_MODE_TRIANGLE_POINT:
 		if (pol_offset_point) {
-			sceGxmSetBackDepthBias(gxm_context, (int)pol_factor, (int)pol_units);
+			backend_set_back_depth_bias((int)pol_factor, (int)pol_units);
 		} else {
-			sceGxmSetBackDepthBias(gxm_context, 0, 0);
+			backend_set_back_depth_bias(0, 0);
 		}
 		break;
 	case SCE_GXM_POLYGON_MODE_TRIANGLE_FILL:
 		if (pol_offset_fill) {
-			sceGxmSetBackDepthBias(gxm_context, (int)pol_factor, (int)pol_units);
+			backend_set_back_depth_bias((int)pol_factor, (int)pol_units);
 		} else {
-			sceGxmSetBackDepthBias(gxm_context, 0, 0);
+			backend_set_back_depth_bias(0, 0);
 		}
 		break;
 	}
@@ -215,12 +215,12 @@ void change_cull_mode() {
 		switch (gl_front_face + gl_cull_mode) {
 		case GL_CW_BACK:
 			no_polygons_mode = GL_FALSE;
-			sceGxmSetCullMode(gxm_context, SCE_GXM_CULL_CCW);
+			backend_set_cull_mode(SCE_GXM_CULL_CCW);
 			break;
 		case GL_CW_FRONT:
 		case GL_CCW_BACK:
 			no_polygons_mode = GL_FALSE;
-			sceGxmSetCullMode(gxm_context, SCE_GXM_CULL_CW);
+			backend_set_cull_mode(SCE_GXM_CULL_CW);
 			break;
 		default:
 			no_polygons_mode = GL_TRUE;
@@ -231,12 +231,12 @@ void change_cull_mode() {
 		case GL_CW_BACK:
 		case GL_CCW_BACK_DISPLAY:
 			no_polygons_mode = GL_FALSE;
-			sceGxmSetCullMode(gxm_context, SCE_GXM_CULL_CW);
+			backend_set_cull_mode(SCE_GXM_CULL_CW);
 			break;
 		case GL_CW_FRONT:
 		case GL_CCW_BACK:
 			no_polygons_mode = GL_FALSE;
-			sceGxmSetCullMode(gxm_context, SCE_GXM_CULL_CCW);
+			backend_set_cull_mode(SCE_GXM_CULL_CCW);
 			break;
 		default:
 			no_polygons_mode = GL_TRUE;
@@ -245,7 +245,7 @@ void change_cull_mode() {
 #endif	
 	} else {
 		no_polygons_mode = GL_FALSE;
-		sceGxmSetCullMode(gxm_context, SCE_GXM_CULL_NONE);
+		backend_set_cull_mode(SCE_GXM_CULL_NONE);
 	}
 }
 
@@ -276,18 +276,18 @@ void glPolygonMode(GLenum face, GLenum mode) {
 	case GL_FRONT:
 		polygon_mode_front = new_mode;
 		gl_polygon_mode_front = mode;
-		sceGxmSetFrontPolygonMode(gxm_context, new_mode);
+		backend_set_front_polygon_mode(new_mode);
 		break;
 	case GL_BACK:
 		polygon_mode_back = new_mode;
 		gl_polygon_mode_back = mode;
-		sceGxmSetBackPolygonMode(gxm_context, new_mode);
+		backend_set_back_polygon_mode(new_mode);
 		break;
 	case GL_FRONT_AND_BACK:
 		polygon_mode_front = polygon_mode_back = new_mode;
 		gl_polygon_mode_front = gl_polygon_mode_back = mode;
-		sceGxmSetFrontPolygonMode(gxm_context, new_mode);
-		sceGxmSetBackPolygonMode(gxm_context, new_mode);
+		backend_set_front_polygon_mode(new_mode);
+		backend_set_back_polygon_mode(new_mode);
 		break;
 	default:
 		SET_GL_ERROR_WITH_VALUE(GL_INVALID_ENUM, face)
@@ -349,7 +349,7 @@ void glViewport(GLint x, GLint y, GLsizei width, GLsizei height) {
 	}
 #endif
 
-	vglSetViewport(gxm_context, x_port, x_scale, y_port, y_scale, z_port, z_scale);
+	backend_set_viewport(x_port, x_scale, y_port, y_scale, z_port, z_scale);
 	if (!skip_viewport_override) {
 		gl_viewport.x = x;
 		gl_viewport.y = y;
@@ -365,7 +365,7 @@ void glDepthRange(GLdouble nearVal, GLdouble farVal) {
 
 	z_port = (farVal + nearVal) / 2.0f;
 	z_scale = (farVal - nearVal) / 2.0f;
-	vglSetViewport(gxm_context, x_port, x_scale, y_port, y_scale, z_port, z_scale);
+	backend_set_viewport(x_port, x_scale, y_port, y_scale, z_port, z_scale);
 }
 
 void glDepthRangef(GLfloat nearVal, GLfloat farVal) {
@@ -373,7 +373,7 @@ void glDepthRangef(GLfloat nearVal, GLfloat farVal) {
 
 	z_port = (farVal + nearVal) / 2.0f;
 	z_scale = (farVal - nearVal) / 2.0f;
-	vglSetViewport(gxm_context, x_port, x_scale, y_port, y_scale, z_port, z_scale);
+	backend_set_viewport(x_port, x_scale, y_port, y_scale, z_port, z_scale);
 }
 
 void glDepthRangex(GLfixed _nearVal, GLfixed _farVal) {
@@ -383,7 +383,7 @@ void glDepthRangex(GLfixed _nearVal, GLfixed _farVal) {
 	GLfloat farVal = (float)_farVal / 65536.0f;
 	z_port = (farVal + nearVal) / 2.0f;
 	z_scale = (farVal - nearVal) / 2.0f;
-	vglSetViewport(gxm_context, x_port, x_scale, y_port, y_scale, z_port, z_scale);
+	backend_set_viewport(x_port, x_scale, y_port, y_scale, z_port, z_scale);
 }
 
 void glEnable(GLenum cap) {
@@ -668,7 +668,7 @@ void glClear(GLbitfield mask) {
 
 	// Invalidating viewport and culling
 	invalidate_viewport();
-	sceGxmSetCullMode(gxm_context, SCE_GXM_CULL_NONE);
+	backend_set_cull_mode(SCE_GXM_CULL_NONE);
 
 	void *fbuffer, *vbuffer;
 
@@ -680,71 +680,71 @@ void glClear(GLbitfield mask) {
 	// Enable depth write if both depth mask is true and the depth buffer bit is active.
 	change_depth_write(depth_mask_state && (mask & GL_DEPTH_BUFFER_BIT) ? SCE_GXM_DEPTH_WRITE_ENABLED : SCE_GXM_DEPTH_WRITE_DISABLED);
 
-	sceGxmSetFrontDepthBias(gxm_context, 0, 0);
-	sceGxmSetBackDepthBias(gxm_context, 0, 0);
+	backend_set_front_depth_bias(0, 0);
+	backend_set_back_depth_bias(0, 0);
 
-	sceGxmSetFrontPolygonMode(gxm_context, SCE_GXM_POLYGON_MODE_TRIANGLE_FILL);
-	sceGxmSetBackPolygonMode(gxm_context, SCE_GXM_POLYGON_MODE_TRIANGLE_FILL);
+	backend_set_front_polygon_mode(SCE_GXM_POLYGON_MODE_TRIANGLE_FILL);
+	backend_set_back_polygon_mode(SCE_GXM_POLYGON_MODE_TRIANGLE_FILL);
 
-	sceGxmSetVertexProgram(gxm_context, clear_vertex_program_patched);
-	sceGxmSetFragmentProgram(gxm_context, is_fbo_float ? clear_fragment_program_float_patched : clear_fragment_program_patched);
+	backend_set_vertex_program(clear_vertex_program_patched);
+	backend_set_fragment_program(is_fbo_float ? clear_fragment_program_float_patched : clear_fragment_program_patched);
 
-	sceGxmReserveVertexDefaultUniformBuffer(gxm_context, &vbuffer);
-	sceGxmSetUniformDataF(vbuffer, clear_position, 0, 4, &clear_vertices->x);
-	sceGxmSetUniformDataF(vbuffer, clear_depth, 0, 1, &clear_depth_value);
+	backend_reserve_vertex_default_uniforms(&vbuffer);
+	backend_set_uniform_data_f(vbuffer, clear_position, 0, 4, &clear_vertices->x);
+	backend_set_uniform_data_f(vbuffer, clear_depth, 0, 1, &clear_depth_value);
 
-	sceGxmReserveFragmentDefaultUniformBuffer(gxm_context, &fbuffer);
-	sceGxmSetUniformDataF(fbuffer, clear_color, 0, 4, &clear_rgba_val.r);
+	backend_reserve_fragment_default_uniforms(&fbuffer);
+	backend_set_uniform_data_f(fbuffer, clear_color, 0, 4, &clear_rgba_val.r);
 
 	// Disable fragment program if not clearing color buffer. Depth and stencil clears are unaffected.
 	if (!(mask & GL_COLOR_BUFFER_BIT)) {
-		sceGxmSetFrontFragmentProgramEnable(gxm_context, SCE_GXM_FRAGMENT_PROGRAM_DISABLED);
-		sceGxmSetBackFragmentProgramEnable(gxm_context, SCE_GXM_FRAGMENT_PROGRAM_DISABLED);
+		backend_set_front_fragment_program_enable(SCE_GXM_FRAGMENT_PROGRAM_DISABLED);
+		backend_set_back_fragment_program_enable(SCE_GXM_FRAGMENT_PROGRAM_DISABLED);
 	}
 
 	// Set stencil functions to KEEP if not clearing stencil buffer.
 	if (!(mask & GL_STENCIL_BUFFER_BIT)) {
-		sceGxmSetFrontStencilFunc(gxm_context,
+		backend_set_front_stencil_func(
 			SCE_GXM_STENCIL_FUNC_ALWAYS,
 			SCE_GXM_STENCIL_OP_KEEP,
 			SCE_GXM_STENCIL_OP_KEEP,
 			SCE_GXM_STENCIL_OP_KEEP,
 			0xFF, 0xFF);
-		sceGxmSetBackStencilFunc(gxm_context,
+		backend_set_back_stencil_func(
 			SCE_GXM_STENCIL_FUNC_ALWAYS,
 			SCE_GXM_STENCIL_OP_KEEP,
 			SCE_GXM_STENCIL_OP_KEEP,
 			SCE_GXM_STENCIL_OP_KEEP,
 			0xFF, 0xFF);
 	} else {
-		sceGxmSetFrontStencilFunc(gxm_context,
+		backend_set_front_stencil_func(
 			SCE_GXM_STENCIL_FUNC_ALWAYS,
 			SCE_GXM_STENCIL_OP_REPLACE,
 			SCE_GXM_STENCIL_OP_REPLACE,
 			SCE_GXM_STENCIL_OP_REPLACE,
 			0xFF, stencil_mask_front_write & 0xFF);
-		sceGxmSetFrontStencilRef(gxm_context, stencil_value & 0xFF);
-		sceGxmSetBackStencilFunc(gxm_context,
+		backend_set_front_stencil_ref(stencil_value & 0xFF);
+		backend_set_back_stencil_func(
 			SCE_GXM_STENCIL_FUNC_ALWAYS,
 			SCE_GXM_STENCIL_OP_REPLACE,
 			SCE_GXM_STENCIL_OP_REPLACE,
 			SCE_GXM_STENCIL_OP_REPLACE,
 			0xFF, stencil_mask_back_write & 0xFF);
-		sceGxmSetBackStencilRef(gxm_context, stencil_value & 0xFF);
+		backend_set_back_stencil_ref(stencil_value & 0xFF);
 	}
 
-	sceGxmDrawPrecomputed(gxm_context, &clear_draw_state);
+	backend_draw_precomputed(&clear_draw_state);
 
 	validate_depth_test();
 	change_depth_write((depth_mask_state && depth_test_state) ? SCE_GXM_DEPTH_WRITE_ENABLED : SCE_GXM_DEPTH_WRITE_DISABLED);
 
 	refresh_stencil_settings();
 
-	sceGxmSetFrontPolygonMode(gxm_context, polygon_mode_front);
-	sceGxmSetBackPolygonMode(gxm_context, polygon_mode_back);
+	backend_set_front_polygon_mode(polygon_mode_front);
+	backend_set_back_polygon_mode(polygon_mode_back);
 
-	sceGxmSetFrontFragmentProgramEnable(gxm_context, SCE_GXM_FRAGMENT_PROGRAM_ENABLED);
-	sceGxmSetBackFragmentProgramEnable(gxm_context, SCE_GXM_FRAGMENT_PROGRAM_ENABLED);
+	backend_set_front_fragment_program_enable(SCE_GXM_FRAGMENT_PROGRAM_ENABLED);
+	backend_set_back_fragment_program_enable(SCE_GXM_FRAGMENT_PROGRAM_ENABLED);
 
 	update_polygon_offset();
 
@@ -793,8 +793,8 @@ void glLineWidth(GLfloat width) {
 	}
 
 	// Changing line width as requested
-	sceGxmSetFrontPointLineWidth(gxm_context, int_width);
-	sceGxmSetBackPointLineWidth(gxm_context, int_width);
+	backend_set_front_point_line_width(int_width);
+	backend_set_back_point_line_width(int_width);
 }
 
 void glLineWidthx(GLfixed width) {

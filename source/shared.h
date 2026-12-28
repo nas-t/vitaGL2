@@ -71,6 +71,7 @@
 #define OBJ_NOT_USED 0xFFFFFFFF // Flag for not yet used objects
 #define OBJ_CACHED 0xFFFFFFFE // Flag for file cached objects
 
+#include "backend.h"
 #include "lifetime.h"
 #include "utils/mem_utils.h"
 
@@ -259,7 +260,7 @@ extern uint32_t vgl_tex_cache_freq; // Number of frames prior a texture becomes 
 		sceIoRead(f, texture_data, sz); \
 		sceIoClose(f); \
 		sceIoRemove(fname); \
-		sceGxmTextureSetData(&tex->gxm_tex, texture_data); \
+		backend_texture_set_data(&tex->gxm_tex, texture_data); \
 		tex->data = texture_data; \
 		tex->last_frame = OBJ_NOT_USED; \
 		mark_as_cacheable(tex) \
@@ -325,31 +326,31 @@ extern GLboolean prim_is_non_native; // Flag for when a primitive not supported 
 	switch (x) { \
 	case GL_POINTS: \
 		p = SCE_GXM_PRIMITIVE_POINTS; \
-		sceGxmSetFrontPolygonMode(gxm_context, SCE_GXM_POLYGON_MODE_POINT_01UV); \
-		sceGxmSetBackPolygonMode(gxm_context, SCE_GXM_POLYGON_MODE_POINT_01UV); \
+		backend_set_front_polygon_mode(SCE_GXM_POLYGON_MODE_POINT_01UV); \
+		backend_set_back_polygon_mode(SCE_GXM_POLYGON_MODE_POINT_01UV); \
 		break; \
 	case GL_LINES: \
 		if (c < 2) \
 			return; \
 		c -= c % 2; \
 		p = SCE_GXM_PRIMITIVE_LINES; \
-		sceGxmSetFrontPolygonMode(gxm_context, SCE_GXM_POLYGON_MODE_LINE); \
-		sceGxmSetBackPolygonMode(gxm_context, SCE_GXM_POLYGON_MODE_LINE); \
+		backend_set_front_polygon_mode(SCE_GXM_POLYGON_MODE_LINE); \
+		backend_set_back_polygon_mode(SCE_GXM_POLYGON_MODE_LINE); \
 		break; \
 	case GL_LINE_STRIP: \
 		if (c < 2) \
 			return; \
 		p = SCE_GXM_PRIMITIVE_LINES; \
-		sceGxmSetFrontPolygonMode(gxm_context, SCE_GXM_POLYGON_MODE_LINE); \
-		sceGxmSetBackPolygonMode(gxm_context, SCE_GXM_POLYGON_MODE_LINE); \
+		backend_set_front_polygon_mode(SCE_GXM_POLYGON_MODE_LINE); \
+		backend_set_back_polygon_mode(SCE_GXM_POLYGON_MODE_LINE); \
 		prim_is_non_native = GL_TRUE; \
 		break; \
 	case GL_LINE_LOOP: \
 		if (c < 2) \
 			return; \
 		p = SCE_GXM_PRIMITIVE_LINES; \
-		sceGxmSetFrontPolygonMode(gxm_context, SCE_GXM_POLYGON_MODE_LINE); \
-		sceGxmSetBackPolygonMode(gxm_context, SCE_GXM_POLYGON_MODE_LINE); \
+		backend_set_front_polygon_mode(SCE_GXM_POLYGON_MODE_LINE); \
+		backend_set_back_polygon_mode(SCE_GXM_POLYGON_MODE_LINE); \
 		prim_is_non_native = GL_TRUE; \
 		break; \
 	case GL_TRIANGLES: \
@@ -391,24 +392,24 @@ extern GLboolean prim_is_non_native; // Flag for when a primitive not supported 
 	switch (x) { \
 	case GL_POINTS: \
 		p = SCE_GXM_PRIMITIVE_POINTS; \
-		sceGxmSetFrontPolygonMode(gxm_context, SCE_GXM_POLYGON_MODE_POINT_01UV); \
-		sceGxmSetBackPolygonMode(gxm_context, SCE_GXM_POLYGON_MODE_POINT_01UV); \
+		backend_set_front_polygon_mode(SCE_GXM_POLYGON_MODE_POINT_01UV); \
+		backend_set_back_polygon_mode(SCE_GXM_POLYGON_MODE_POINT_01UV); \
 		break; \
 	case GL_LINES: \
 		p = SCE_GXM_PRIMITIVE_LINES; \
-		sceGxmSetFrontPolygonMode(gxm_context, SCE_GXM_POLYGON_MODE_LINE); \
-		sceGxmSetBackPolygonMode(gxm_context, SCE_GXM_POLYGON_MODE_LINE); \
+		backend_set_front_polygon_mode(SCE_GXM_POLYGON_MODE_LINE); \
+		backend_set_back_polygon_mode(SCE_GXM_POLYGON_MODE_LINE); \
 		break; \
 	case GL_LINE_STRIP: \
 		p = SCE_GXM_PRIMITIVE_LINES; \
-		sceGxmSetFrontPolygonMode(gxm_context, SCE_GXM_POLYGON_MODE_LINE); \
-		sceGxmSetBackPolygonMode(gxm_context, SCE_GXM_POLYGON_MODE_LINE); \
+		backend_set_front_polygon_mode(SCE_GXM_POLYGON_MODE_LINE); \
+		backend_set_back_polygon_mode(SCE_GXM_POLYGON_MODE_LINE); \
 		prim_is_non_native = GL_TRUE; \
 		break; \
 	case GL_LINE_LOOP: \
 		p = SCE_GXM_PRIMITIVE_LINES; \
-		sceGxmSetFrontPolygonMode(gxm_context, SCE_GXM_POLYGON_MODE_LINE); \
-		sceGxmSetBackPolygonMode(gxm_context, SCE_GXM_POLYGON_MODE_LINE); \
+		backend_set_front_polygon_mode(SCE_GXM_POLYGON_MODE_LINE); \
+		backend_set_back_polygon_mode(SCE_GXM_POLYGON_MODE_LINE); \
 		prim_is_non_native = GL_TRUE; \
 		break; \
 	case GL_TRIANGLES: \
@@ -439,8 +440,8 @@ extern GLboolean prim_is_non_native; // Flag for when a primitive not supported 
 #else
 #define restore_polygon_mode(p) \
 	if (p == SCE_GXM_PRIMITIVE_LINES || p == SCE_GXM_PRIMITIVE_POINTS) { \
-		sceGxmSetFrontPolygonMode(gxm_context, polygon_mode_front); \
-		sceGxmSetBackPolygonMode(gxm_context, polygon_mode_back); \
+		backend_set_front_polygon_mode(polygon_mode_front); \
+		backend_set_back_polygon_mode(polygon_mode_back); \
 	}
 #endif
 
@@ -479,7 +480,7 @@ static inline __attribute__((always_inline)) void patch_vertex_program(SceGxmSha
 #endif
 }
 static inline __attribute__((always_inline)) void patch_fragment_program(SceGxmShaderPatcherId id, SceGxmOutputRegisterFormat fmt, SceGxmMultisampleMode msaa_mode, const SceGxmBlendInfo *blend_cfg, const SceGxmProgram *vertex_link, SceGxmFragmentProgram **prog) {
-	int r = sceGxmShaderPatcherCreateFragmentProgram(gxm_shader_patcher, id, fmt, msaa_mode, blend_cfg, vertex_link, prog);
+	int r = backend_create_fragment_program(id, fmt, msaa_mode, blend_cfg, vertex_link, prog);
 #ifdef LOG_ERRORS
 	if (r) {
 		vgl_log("Fragment shader patching failed (%s) on shader 0x%X.\n", get_gxm_error_literal(r), id);
@@ -492,12 +493,6 @@ static inline __attribute__((always_inline)) void patch_fragment_program(SceGxmS
 
 #define rebuild_frag_shader(x, y, z, w) patch_fragment_program(x, w, VGL_ACTIVE_MSAA_MODE, &blend_info.info, z, y) // Creates a new patched fragment program with proper blend settings
 
-#ifdef HAVE_SOFTFP_ABI
-extern __attribute__((naked)) void sceGxmSetViewport_sfp(SceGxmContext *context, float xOffset, float xScale, float yOffset, float yScale, float zOffset, float zScale);
-#define vglSetViewport sceGxmSetViewport_sfp
-#else
-#define vglSetViewport sceGxmSetViewport
-#endif
 
 // Struct used for immediate mode vertices
 typedef struct {
@@ -1255,13 +1250,10 @@ extern GLboolean fast_perspective_correction_hint;
 extern GLfloat point_size; // Size of points for fixed function pipeline
 
 /* gxm.c */
-void init_gxm(void); // Inits sceGxm
-void init_gxm_context(SceGxmContext **ctx, uint8_t ctx_slot); // Inits sceGxm context
 void create_display_render_target(void); // Creates render target for the display
 void init_display_color_surfaces(GLboolean is_swap); // Creates color surfaces for the display
 void init_display_depth_stencil_surfaces(void); // Creates depth and stencil surfaces for the display
 void start_shader_patcher(void); // Creates a shader patcher instance
-void scene_reset(void); // Resets drawing scene if required
 void finish_rendering_to(texture *tex); // Waits until everything that was drawn into a texture is there
 GLboolean start_shader_compiler(void); // Starts a shader compiler instance
 
@@ -1440,7 +1432,7 @@ static inline __attribute__((always_inline)) void _glFramebufferTexture2D(frameb
 		fb->is_float = tex->format == SCE_GXM_TEXTURE_FORMAT_F16F16F16F16_ABGR;
 
 		// Allocating colorbuffer
-		sceGxmColorSurfaceInit(&fb->colorbuffer, get_color_from_texture(fmt), SCE_GXM_COLOR_SURFACE_LINEAR,
+		backend_color_surface_init(&fb->colorbuffer, get_color_from_texture(fmt), SCE_GXM_COLOR_SURFACE_LINEAR,
 			VGL_FRAMEBUFFER_MSAA(fb) == SCE_GXM_MULTISAMPLE_NONE ? SCE_GXM_COLOR_SURFACE_SCALE_NONE : SCE_GXM_COLOR_SURFACE_SCALE_MSAA_DOWNSCALE,
 			fb->is_float ? SCE_GXM_OUTPUT_REGISTER_SIZE_64BIT : SCE_GXM_OUTPUT_REGISTER_SIZE_32BIT,
 			fb->width, fb->height, VGL_ALIGN(fb->width, 8), fb->data);

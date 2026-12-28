@@ -520,7 +520,7 @@ void glGetIntegerv(GLenum pname, GLint *data) {
 		*data = GL_TRUE;
 		break;
 	case GL_ALPHA_BITS:
-		*data = active_write_fb ? get_alpha_channel_size(sceGxmColorSurfaceGetFormat(&active_write_fb->colorbuffer)) : 8;
+		*data = active_write_fb ? get_alpha_channel_size(backend_color_surface_get_format(&active_write_fb->colorbuffer)) : 8;
 		break;
 	case GL_BLEND_EQUATION:
 		*data = gxm_blend_eq_to_gl(blend_func_rgb);

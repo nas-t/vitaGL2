@@ -439,7 +439,7 @@ void *vgl_alloc_phycont_block(uint32_t size) {
 
 	void *res;
 	sceKernelGetMemBlockBase(blk, &res);
-	sceGxmMapMemory(res, size, SCE_GXM_MEMORY_ATTRIB_RW);
+	backend_map_memory(res, size, SCE_GXM_MEMORY_ATTRIB_RW);
 
 	return res;
 }
@@ -528,7 +528,7 @@ void vgl_mem_init(size_t size_ram, size_t size_cdram, size_t size_phycont, size_
 
 			if (mempool_addr[i]) {
 				mempool_end[i] = (void *)((uintptr_t)mempool_addr[i] + mempool_size[i]);
-				sceGxmMapMemory(mempool_addr[i], mempool_size[i], SCE_GXM_MEMORY_ATTRIB_RW);
+				backend_map_memory(mempool_addr[i], mempool_size[i], SCE_GXM_MEMORY_ATTRIB_RW);
 #ifndef HAVE_CUSTOM_HEAP
 				mempool_mspace[i] = sceClibMspaceCreate(mempool_addr[i], mempool_size[i]);
 #else
@@ -570,7 +570,7 @@ void vgl_mem_init(size_t size_ram, size_t size_cdram, size_t size_phycont, size_
 	SceKernelMemBlockInfo info;
 	info.size = sizeof(SceKernelMemBlockInfo);
 	sceKernelGetMemBlockInfoByAddr(dummy, &info);
-	sceGxmMapMemory(info.mappedBase, info.mappedSize, SCE_GXM_MEMORY_ATTRIB_RW);
+	backend_map_memory(info.mappedBase, info.mappedSize, SCE_GXM_MEMORY_ATTRIB_RW);
 
 	mempool_size[VGL_MEM_EXTERNAL] = info.mappedSize;
 	mempool_addr[VGL_MEM_EXTERNAL] = info.mappedBase;
@@ -605,7 +605,7 @@ void vgl_mem_provide_phycont(size_t size_phycont) {
 	sceKernelGetMemBlockBase(mempool_id, &mempool_addr[VGL_MEM_PHYCONT]);
 	if (mempool_addr[VGL_MEM_PHYCONT]) {
 		mempool_end[VGL_MEM_PHYCONT] = (void *)((uintptr_t)mempool_addr[VGL_MEM_PHYCONT] + mempool_size[VGL_MEM_PHYCONT]);
-		sceGxmMapMemory(mempool_addr[VGL_MEM_PHYCONT], mempool_size[VGL_MEM_PHYCONT], SCE_GXM_MEMORY_ATTRIB_RW);
+		backend_map_memory(mempool_addr[VGL_MEM_PHYCONT], mempool_size[VGL_MEM_PHYCONT], SCE_GXM_MEMORY_ATTRIB_RW);
 #ifndef HAVE_CUSTOM_HEAP
 		mempool_mspace[VGL_MEM_PHYCONT] = sceClibMspaceCreate(mempool_addr[VGL_MEM_PHYCONT], mempool_size[VGL_MEM_PHYCONT]);
 #else
@@ -728,7 +728,7 @@ void vgl_free(void *ptr) {
 #endif
 #ifdef PHYCONT_ON_DEMAND
 	else if (type == VGL_MEM_PHYCONT) {
-		sceGxmUnmapMemory(ptr);
+		backend_unmap_memory(ptr);
 		sceKernelFreeMemBlock(sceKernelFindMemBlockByAddr(ptr, 0));
 	}
 #endif

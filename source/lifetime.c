@@ -79,7 +79,7 @@ static void garbage_collect(int slot) {
 		if (!frame_rt_purge_list[slot][i]) {
 			break;
 		}
-		sceGxmDestroyRenderTarget(frame_rt_purge_list[slot][i]);
+		backend_destroy_render_target(frame_rt_purge_list[slot][i]);
 	}
 	vgl_memset(frame_rt_purge_list[slot], 0, i * sizeof (void *));
 	for (int is_rt = 0; is_rt < 2; is_rt++) {
@@ -88,7 +88,7 @@ static void garbage_collect(int slot) {
 			purge_overflow[slot][is_rt] = c->next;
 			for (i = 0; i < c->num; i++) {
 				if (is_rt) {
-					sceGxmDestroyRenderTarget(c->elem[i]);
+					backend_destroy_render_target(c->elem[i]);
 				} else {
 					vgl_free(c->elem[i]);
 				}

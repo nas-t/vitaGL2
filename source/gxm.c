@@ -23,6 +23,22 @@
 
 #include "shared.h"
 
+#ifdef HAVE_SOFTFP_ABI
+__attribute__((naked)) void sceGxmSetViewport_sfp(SceGxmContext *context, float xOffset, float xScale, float yOffset, float yScale, float zOffset, float zScale) {
+	asm volatile(
+		"vmov s0, r1\n"
+		"vmov s1, r2\n"
+		"vmov s2, r3\n"
+		"ldr r1, [sp]\n"
+		"ldr r2, [sp, #4]\n"
+		"ldr r3, [sp, #8]\n"
+		"vmov s3, r1\n"
+		"vmov s4, r2\n"
+		"vmov s5, r3\n"
+		"b sceGxmSetViewport\n");
+}
+#endif
+
 #define MAX_SCENES_PER_FRAME 8 // Maximum amount of scenes per frame allowed by sceGxm per render target
 
 // FIXME: Since we use our own default uniform buffers circular pool, fragment and vertex buffer rings can likely be reduced in size
@@ -677,7 +693,7 @@ void scene_reset(void) {
 			change_cull_mode();
 #endif
 		} else {
-			vglSetViewport(gxm_context, x_port, x_scale, y_port, y_scale, z_port, z_scale);
+			backend_set_viewport(x_port, x_scale, y_port, y_scale, z_port, z_scale);
 		}
 
 #ifndef DISABLE_TILE_CLIPPER

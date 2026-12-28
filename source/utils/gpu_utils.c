@@ -245,7 +245,7 @@ void *gpu_vertex_usse_alloc_mapped(size_t size, unsigned int *usse_offset) {
 	}
 
 	// Mapping memblock into sceGxm as vertex USSE memory
-	sceGxmMapVertexUsseMemory(addr, size, usse_offset);
+	backend_map_vertex_usse_memory(addr, size, usse_offset);
 
 	// Returning memblock starting address
 	return addr;
@@ -253,7 +253,7 @@ void *gpu_vertex_usse_alloc_mapped(size_t size, unsigned int *usse_offset) {
 
 void gpu_vertex_usse_free_mapped(void *addr) {
 	// Unmapping memblock from sceGxm as vertex USSE memory
-	sceGxmUnmapVertexUsseMemory(addr);
+	backend_unmap_vertex_usse_memory(addr);
 
 	// Deallocating memblock
 	vgl_free(addr);
@@ -269,7 +269,7 @@ void *gpu_fragment_usse_alloc_mapped(size_t size, unsigned int *usse_offset) {
 	}
 
 	// Mapping memblock into sceGxm as fragment USSE memory
-	sceGxmMapFragmentUsseMemory(addr, size, usse_offset);
+	backend_map_fragment_usse_memory(addr, size, usse_offset);
 
 	// Returning memblock starting address
 	return addr;
@@ -277,7 +277,7 @@ void *gpu_fragment_usse_alloc_mapped(size_t size, unsigned int *usse_offset) {
 
 void gpu_fragment_usse_free_mapped(void *addr) {
 	// Unmapping memblock from sceGxm as fragment USSE memory
-	sceGxmUnmapFragmentUsseMemory(addr);
+	backend_unmap_fragment_usse_memory(addr);
 
 	// Deallocating memblock
 	vgl_free(addr);
@@ -335,7 +335,7 @@ void gpu_alloc_cube_texture(uint32_t w, uint32_t h, SceGxmTextureFormat format, 
 				vgl_fast_memcpy(mapped_data + line_size * i, (const uint8_t *)data + src_stride * i, line_size);
 			}
 			SceGxmTransferFormat dst_fmt = tex_format_to_transfer(format);
-			sceGxmTransferCopy(
+			backend_transfer_copy(
 				w, h, 0, 0, SCE_GXM_TRANSFER_COLORKEY_NONE,
 				src_format, SCE_GXM_TRANSFER_LINEAR,
 				mapped_data, 0, 0, w * src_bpp,
@@ -609,7 +609,7 @@ void gpu_alloc_compressed_cube_texture(uint32_t w, uint32_t h, SceGxmTextureForm
 						void *mapped_src = gpu_alloc_mapped_temp(image_size);
 						vgl_fast_memcpy(mapped_src, data, image_size);
 #endif
-						sceGxmTransferCopy(w / 4, h / 4, 0, 0, SCE_GXM_TRANSFER_COLORKEY_NONE,
+						backend_transfer_copy(w / 4, h / 4, 0, 0, SCE_GXM_TRANSFER_COLORKEY_NONE,
 							SCE_GXM_TRANSFER_FORMAT_RAW128, SCE_GXM_TRANSFER_LINEAR, mapped_src, 0, 0, w * 4,
 							SCE_GXM_TRANSFER_FORMAT_RAW128, SCE_GXM_TRANSFER_SWIZZLED, mip_data, 0, 0, w * 4, NULL, 0, NULL);
 					} else {
@@ -627,7 +627,7 @@ void gpu_alloc_compressed_cube_texture(uint32_t w, uint32_t h, SceGxmTextureForm
 						void *mapped_src = gpu_alloc_mapped_temp(image_size);
 						vgl_fast_memcpy(mapped_src, data, image_size);
 #endif
-						sceGxmTransferCopy(w / 8, h / 4, 0, 0, SCE_GXM_TRANSFER_COLORKEY_NONE,
+						backend_transfer_copy(w / 8, h / 4, 0, 0, SCE_GXM_TRANSFER_COLORKEY_NONE,
 							SCE_GXM_TRANSFER_FORMAT_RAW64, SCE_GXM_TRANSFER_LINEAR, mapped_src, 0, 0, w,
 							SCE_GXM_TRANSFER_FORMAT_RAW64, SCE_GXM_TRANSFER_SWIZZLED, mip_data, 0, 0, w, NULL, 0, NULL);
 					} else {
@@ -642,7 +642,7 @@ void gpu_alloc_compressed_cube_texture(uint32_t w, uint32_t h, SceGxmTextureForm
 						void *mapped_src = gpu_alloc_mapped_temp(image_size);
 						vgl_fast_memcpy(mapped_src, data, image_size);
 #endif
-						sceGxmTransferCopy(w / 4, h / 4, 0, 0, SCE_GXM_TRANSFER_COLORKEY_NONE,
+						backend_transfer_copy(w / 4, h / 4, 0, 0, SCE_GXM_TRANSFER_COLORKEY_NONE,
 							SCE_GXM_TRANSFER_FORMAT_RAW64, SCE_GXM_TRANSFER_LINEAR, mapped_src, 0, 0, w * 2,
 							SCE_GXM_TRANSFER_FORMAT_RAW64, SCE_GXM_TRANSFER_SWIZZLED, mip_data, 0, 0, w * 2, NULL, 0, NULL);
 					} else {
@@ -756,7 +756,7 @@ void gpu_alloc_compressed_texture(int32_t mip_level, uint32_t w, uint32_t h, Sce
 						void *mapped_src = gpu_alloc_mapped_temp(image_size);
 						vgl_fast_memcpy(mapped_src, data, image_size);
 #endif
-						sceGxmTransferCopy(w / 4, h / 4, 0, 0, SCE_GXM_TRANSFER_COLORKEY_NONE,
+						backend_transfer_copy(w / 4, h / 4, 0, 0, SCE_GXM_TRANSFER_COLORKEY_NONE,
 							SCE_GXM_TRANSFER_FORMAT_RAW128, SCE_GXM_TRANSFER_LINEAR, mapped_src, 0, 0, w * 4,
 							SCE_GXM_TRANSFER_FORMAT_RAW128, SCE_GXM_TRANSFER_SWIZZLED, mip_data, 0, 0, w * 4, NULL, 0, NULL);
 					} else {
@@ -774,7 +774,7 @@ void gpu_alloc_compressed_texture(int32_t mip_level, uint32_t w, uint32_t h, Sce
 						void *mapped_src = gpu_alloc_mapped_temp(image_size);
 						vgl_fast_memcpy(mapped_src, data, image_size);
 #endif
-						sceGxmTransferCopy(w / 8, h / 4, 0, 0, SCE_GXM_TRANSFER_COLORKEY_NONE,
+						backend_transfer_copy(w / 8, h / 4, 0, 0, SCE_GXM_TRANSFER_COLORKEY_NONE,
 							SCE_GXM_TRANSFER_FORMAT_RAW64, SCE_GXM_TRANSFER_LINEAR, mapped_src, 0, 0, w,
 							SCE_GXM_TRANSFER_FORMAT_RAW64, SCE_GXM_TRANSFER_SWIZZLED, mip_data, 0, 0, w, NULL, 0, NULL);
 					} else {
@@ -789,7 +789,7 @@ void gpu_alloc_compressed_texture(int32_t mip_level, uint32_t w, uint32_t h, Sce
 						void *mapped_src = gpu_alloc_mapped_temp(image_size);
 						vgl_fast_memcpy(mapped_src, data, image_size);
 #endif
-						sceGxmTransferCopy(w / 4, h / 4, 0, 0, SCE_GXM_TRANSFER_COLORKEY_NONE,
+						backend_transfer_copy(w / 4, h / 4, 0, 0, SCE_GXM_TRANSFER_COLORKEY_NONE,
 							SCE_GXM_TRANSFER_FORMAT_RAW64, SCE_GXM_TRANSFER_LINEAR, mapped_src, 0, 0, w * 2,
 							SCE_GXM_TRANSFER_FORMAT_RAW64, SCE_GXM_TRANSFER_SWIZZLED, mip_data, 0, 0, w * 2, NULL, 0, NULL);
 					} else {
@@ -854,7 +854,7 @@ GLboolean gpu_alloc_mip_level(int level, texture *tex) {
 		vgl_fast_memcpy(texture_data, tex->data, base_size);
 		vgl_memset(texture_data + base_size, 0, size - base_size);
 		gpu_free_texture_data(tex);
-		sceGxmTextureSetData(&tex->gxm_tex, texture_data);
+		backend_texture_set_data(&tex->gxm_tex, texture_data);
 		tex->data = texture_data;
 		tex->status = TEX_VALID;
 #ifndef TEXTURES_SPEEDHACK
@@ -960,7 +960,7 @@ void gpu_alloc_mipmaps(int level, texture *tex) {
 			uint32_t curDstStride = VGL_ALIGN(curWidth >> 1, 8);
 			uint8_t *dstPtr = curPtr + jumps[j];
 			if (curWidth <= 1024 && curHeight <= 1024) {
-				sceGxmTransferDownscale(
+				backend_transfer_downscale(
 					fmt, curPtr, 0, 0,
 					curWidth, curHeight,
 					curSrcStride * bpp,

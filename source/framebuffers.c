@@ -58,7 +58,7 @@ static void update_framebuffer_msaa(framebuffer *fb, SceGxmMultisampleMode mode)
 	}
 	fb->msaa_mode = mode;
 	if (fb->tex) {
-		sceGxmColorSurfaceSetScaleMode(&fb->colorbuffer, mode == SCE_GXM_MULTISAMPLE_NONE ? SCE_GXM_COLOR_SURFACE_SCALE_NONE : SCE_GXM_COLOR_SURFACE_SCALE_MSAA_DOWNSCALE);
+		backend_color_surface_set_scale_mode(&fb->colorbuffer, mode == SCE_GXM_MULTISAMPLE_NONE ? SCE_GXM_COLOR_SURFACE_SCALE_NONE : SCE_GXM_COLOR_SURFACE_SCALE_MSAA_DOWNSCALE);
 	}
 	if (fb == active_write_fb || fb == in_use_framebuffer) {
 		dirty_framebuffer = GL_TRUE;
@@ -149,13 +149,13 @@ GLboolean _glReadPixels_gpu(GLint x, GLint y, GLsizei width, GLsizei height, GLe
 #ifndef HAVE_UNFLIPPED_FBOS
 		uint8_t *src = (uint8_t *)active_read_fb->data;
 		int stride = active_read_fb->stride;
-		sceGxmTransferCopy(width, height, 0, 0, SCE_GXM_TRANSFER_COLORKEY_NONE,
+		backend_transfer_copy(width, height, 0, 0, SCE_GXM_TRANSFER_COLORKEY_NONE,
 			tex_format_to_transfer(active_read_fb->format), SCE_GXM_TRANSFER_LINEAR, src, x, y, stride, 
 			dst_fmt, SCE_GXM_TRANSFER_LINEAR, dst, 0, 0, width * dst_bpp, NULL, 0, NULL);
 #else
 		uint8_t *src = (uint8_t *)active_read_fb->data + active_read_fb->stride * (active_read_fb->height - y - 1);
 		int stride = -(int)active_read_fb->stride;
-		sceGxmTransferCopy(width, height, 0, 0, SCE_GXM_TRANSFER_COLORKEY_NONE,
+		backend_transfer_copy(width, height, 0, 0, SCE_GXM_TRANSFER_COLORKEY_NONE,
 			tex_format_to_transfer(active_read_fb->format), SCE_GXM_TRANSFER_LINEAR, src, x, 0, stride, 
 			dst_fmt, SCE_GXM_TRANSFER_LINEAR, dst, 0, 0, width * dst_bpp, NULL, 0, NULL);
 #endif
@@ -168,7 +168,7 @@ GLboolean _glReadPixels_gpu(GLint x, GLint y, GLsizei width, GLsizei height, GLe
 			src = (uint8_t *)gxm_color_surfaces_addr[gxm_front_buffer_index];
 		}
 		src += DISPLAY_STRIDE * 4 * (DISPLAY_HEIGHT - y - 1);
-		sceGxmTransferCopy(width, height, 0, 0, SCE_GXM_TRANSFER_COLORKEY_NONE,
+		backend_transfer_copy(width, height, 0, 0, SCE_GXM_TRANSFER_COLORKEY_NONE,
 			SCE_GXM_TRANSFER_FORMAT_U8U8U8U8_ABGR, SCE_GXM_TRANSFER_LINEAR, src, x, 0, -DISPLAY_STRIDE * 4, 
 			dst_fmt, SCE_GXM_TRANSFER_LINEAR, dst, 0, 0, width * dst_bpp, NULL, 0, NULL);
 	}
@@ -724,7 +724,7 @@ void glReadPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLenum format
 	int stride, src_bpp, dst_bpp;
 	if (active_read_fb) {
 		// Double check that colorsurface and source texture are synced 
-		if (sceGxmColorSurfaceGetData(&active_read_fb->colorbuffer) != active_read_fb->tex->data) {
+		if (backend_color_surface_get_data(&active_read_fb->colorbuffer) != active_read_fb->tex->data) {
 			_glFramebufferTexture2D(active_read_fb, GL_COLOR_ATTACHMENT0, active_read_fb->tex, 1);
 		}
 		
@@ -952,7 +952,7 @@ void vglReadPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLenum forma
 	THREAD_SAFE()
 
 	// Double check that colorsurface and source texture are synced 
-	if (active_read_fb && sceGxmColorSurfaceGetData(&active_read_fb->colorbuffer) != active_read_fb->tex->data) {
+	if (active_read_fb && backend_color_surface_get_data(&active_read_fb->colorbuffer) != active_read_fb->tex->data) {
 		_glFramebufferTexture2D(active_read_fb, GL_COLOR_ATTACHMENT0, active_read_fb->tex, 1);
 	}
 
@@ -982,7 +982,7 @@ void glBlitNamedFramebuffer(GLuint readFramebuffer, GLuint drawFramebuffer, GLin
 
 	// Invalidating viewport and culling
 	invalidate_viewport();
-	sceGxmSetCullMode(gxm_context, SCE_GXM_CULL_NONE);
+	backend_set_cull_mode(SCE_GXM_CULL_NONE);
 
 	// Invalidate depth test and depth write
 	orig_depth_test = depth_test_state;
@@ -990,17 +990,17 @@ void glBlitNamedFramebuffer(GLuint readFramebuffer, GLuint drawFramebuffer, GLin
 	change_depth_write(SCE_GXM_DEPTH_WRITE_DISABLED);
 	
 	// Force polygon fill mode and no depth bias
-	sceGxmSetFrontDepthBias(gxm_context, 0, 0);
-	sceGxmSetBackDepthBias(gxm_context, 0, 0);
-	sceGxmSetFrontPolygonMode(gxm_context, SCE_GXM_POLYGON_MODE_TRIANGLE_FILL);
-	sceGxmSetBackPolygonMode(gxm_context, SCE_GXM_POLYGON_MODE_TRIANGLE_FILL);
+	backend_set_front_depth_bias(0, 0);
+	backend_set_back_depth_bias(0, 0);
+	backend_set_front_polygon_mode(SCE_GXM_POLYGON_MODE_TRIANGLE_FILL);
+	backend_set_back_polygon_mode(SCE_GXM_POLYGON_MODE_TRIANGLE_FILL);
 
 	// Set framebuffer blit shader
-	sceGxmSetVertexProgram(gxm_context, blit_vertex_program_patched);
+	backend_set_vertex_program(blit_vertex_program_patched);
 	if (is_fbo_float) {
-		sceGxmSetFragmentProgram(gxm_context, blit_fragment_program_float_patched);
+		backend_set_fragment_program(blit_fragment_program_float_patched);
 	} else {
-		sceGxmSetFragmentProgram(gxm_context, blit_fragment_program_patched);
+		backend_set_fragment_program(blit_fragment_program_patched);
 	}
 	
 	// Set fragment texture to read framebuffer bound color attachment
@@ -1015,16 +1015,16 @@ void glBlitNamedFramebuffer(GLuint readFramebuffer, GLuint drawFramebuffer, GLin
 		vglSetTexMinFilter(tex, SCE_GXM_TEXTURE_FILTER_POINT);
 		vglSetTexMipmapCount(tex, 0);
 	}
-	sceGxmSetFragmentTexture(gxm_context, 0, tex);
+	backend_set_fragment_texture(0, tex);
 	
 	// Set stencil func to keep original data
-	sceGxmSetFrontStencilFunc(gxm_context,
+	backend_set_front_stencil_func(
 		SCE_GXM_STENCIL_FUNC_ALWAYS,
 		SCE_GXM_STENCIL_OP_KEEP,
 		SCE_GXM_STENCIL_OP_KEEP,
 		SCE_GXM_STENCIL_OP_KEEP,
 		0xFF, 0xFF);
-	sceGxmSetBackStencilFunc(gxm_context,
+	backend_set_back_stencil_func(
 		SCE_GXM_STENCIL_FUNC_ALWAYS,
 		SCE_GXM_STENCIL_OP_KEEP,
 		SCE_GXM_STENCIL_OP_KEEP,
@@ -1055,12 +1055,12 @@ void glBlitNamedFramebuffer(GLuint readFramebuffer, GLuint drawFramebuffer, GLin
 	}
 
 	void *vertex_buffer;
-	sceGxmReserveVertexDefaultUniformBuffer(gxm_context, &vertex_buffer);
+	backend_reserve_vertex_default_uniforms(&vertex_buffer);
 	vglSetUniformData((uint8_t *)vertex_buffer + blit_position_offset, SCE_GXM_PARAMETER_TYPE_F32, 0, 1, 4, &position.x, SCE_GXM_PARAMETER_TYPE_F32);
 	vglSetUniformData((uint8_t *)vertex_buffer + blit_texcoord_offset, SCE_GXM_PARAMETER_TYPE_F32, 0, 1, 4, &texcoord.x, SCE_GXM_PARAMETER_TYPE_F32);
 
 	// Draw read framebuffer on top of write framebuffer
-	sceGxmDrawPrecomputed(gxm_context, &blit_draw_state);
+	backend_draw_precomputed(&blit_draw_state);
 
 	// Restore all invalidated configurations
 	if (readFramebuffer) {
@@ -1071,8 +1071,8 @@ void glBlitNamedFramebuffer(GLuint readFramebuffer, GLuint drawFramebuffer, GLin
 	validate_depth_test();
 	change_depth_write((depth_mask_state && depth_test_state) ? SCE_GXM_DEPTH_WRITE_ENABLED : SCE_GXM_DEPTH_WRITE_DISABLED);
 	refresh_stencil_settings();
-	sceGxmSetFrontPolygonMode(gxm_context, polygon_mode_front);
-	sceGxmSetBackPolygonMode(gxm_context, polygon_mode_back);
+	backend_set_front_polygon_mode(polygon_mode_front);
+	backend_set_back_polygon_mode(polygon_mode_back);
 	update_polygon_offset();
 	validate_viewport();
 	change_cull_mode();
@@ -1128,9 +1128,9 @@ void vglTexImageDepthBuffer(GLenum target) {
 	case GL_TEXTURE_2D: {
 		if (active_read_fb) {
 			SceGxmDepthStencilSurface *surf = &active_read_fb->depthbuffer;
-			sceGxmTextureInitLinear(&tex->gxm_tex, surf->depthData, SCE_GXM_TEXTURE_FORMAT_DF32M, active_read_fb->width, active_read_fb->height, 0);
+			backend_texture_init_linear(&tex->gxm_tex, surf->depthData, SCE_GXM_TEXTURE_FORMAT_DF32M, active_read_fb->width, active_read_fb->height, 0);
 		} else {
-			sceGxmTextureInitLinear(&tex->gxm_tex, gxm_depth_stencil_surface.depthData, SCE_GXM_TEXTURE_FORMAT_DF32M, DISPLAY_WIDTH, DISPLAY_HEIGHT, 0);
+			backend_texture_init_linear(&tex->gxm_tex, gxm_depth_stencil_surface.depthData, SCE_GXM_TEXTURE_FORMAT_DF32M, DISPLAY_WIDTH, DISPLAY_HEIGHT, 0);
 		}
 		tex->status = TEX_VALID;
 	} break;

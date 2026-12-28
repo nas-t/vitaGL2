@@ -138,7 +138,7 @@
 		while (u) { \
 			ubo *b = u->alias ? u->alias : u; \
 			if (vgl_ubo_buf[b->bind]) { \
-				sceGxmSetVertexUniformBuffer(gxm_context, u->idx, (uint8_t *)vgl_ubo_buf[b->bind]->ptr + vgl_ubo_offset[b->bind]); \
+				backend_set_vertex_uniform_buffer(u->idx, (uint8_t *)vgl_ubo_buf[b->bind]->ptr + vgl_ubo_offset[b->bind]); \
 				vgl_ubo_buf[b->bind]->last_frame = vgl_framecount; \
 			} \
 			u = (ubo *)u->chain; \
@@ -148,7 +148,7 @@
 		ubo *u = p->frag_ubos; \
 		while (u) { \
 			if (vgl_ubo_buf[u->bind]) { \
-				sceGxmSetFragmentUniformBuffer(gxm_context, u->idx, (uint8_t *)vgl_ubo_buf[u->bind]->ptr + vgl_ubo_offset[u->bind]); \
+				backend_set_fragment_uniform_buffer(u->idx, (uint8_t *)vgl_ubo_buf[u->bind]->ptr + vgl_ubo_offset[u->bind]); \
 				vgl_ubo_buf[u->bind]->last_frame = vgl_framecount; \
 			} \
 			u = (ubo *)u->chain; \
@@ -194,7 +194,7 @@
 		while (u) { \
 			ubo *b = u->alias ? u->alias : u; \
 			if (vgl_ubo_buf[b->bind]) { \
-				sceGxmSetVertexUniformBuffer(gxm_context, u->idx, (uint8_t *)vgl_ubo_buf[b->bind]->ptr + vgl_ubo_offset[b->bind]); \
+				backend_set_vertex_uniform_buffer(u->idx, (uint8_t *)vgl_ubo_buf[b->bind]->ptr + vgl_ubo_offset[b->bind]); \
 				vgl_ubo_buf[b->bind]->last_frame = vgl_framecount; \
 			} \
 			u = (ubo *)u->chain; \
@@ -204,7 +204,7 @@
 		ubo *u = p->frag_ubos; \
 		while (u) { \
 			if (vgl_ubo_buf[u->bind]) { \
-				sceGxmSetFragmentUniformBuffer(gxm_context, u->idx, (uint8_t *)vgl_ubo_buf[u->bind]->ptr + vgl_ubo_offset[u->bind]); \
+				backend_set_fragment_uniform_buffer(u->idx, (uint8_t *)vgl_ubo_buf[u->bind]->ptr + vgl_ubo_offset[u->bind]); \
 				vgl_ubo_buf[u->bind]->last_frame = vgl_framecount; \
 			} \
 			u = (ubo *)u->chain; \
@@ -220,7 +220,7 @@
 		p->msaa_mode = VGL_ACTIVE_MSAA_MODE; \
 		rebuild_frag_shader(p->fshader->id, &p->fprog, (SceGxmProgram *)p->vshader->prog, is_fbo_float ? SCE_GXM_OUTPUT_REGISTER_FORMAT_HALF4 : SCE_GXM_OUTPUT_REGISTER_FORMAT_UCHAR4); \
 	} \
-	sceGxmSetFragmentProgram(gxm_context, p->fprog);
+	backend_set_fragment_program(p->fprog);
 #else
 #define setup_frag_program() \
 	if ((p->blend_info.raw != blend_info.raw) || (is_fbo_float != p->is_fbo_float)) { \
@@ -228,7 +228,7 @@
 		p->blend_info.raw = blend_info.raw; \
 		rebuild_frag_shader(p->fshader->id, &p->fprog, (SceGxmProgram *)p->vshader->prog, is_fbo_float ? SCE_GXM_OUTPUT_REGISTER_FORMAT_HALF4 : SCE_GXM_OUTPUT_REGISTER_FORMAT_UCHAR4); \
 	} \
-	sceGxmSetFragmentProgram(gxm_context, p->fprog);
+	backend_set_fragment_program(p->fprog);
 #endif
 	
 #define align_attributes(attributes, streams) \
@@ -430,7 +430,7 @@ void _glMultiDrawArrays_CustomShadersIMPL(SceGxmPrimitiveType gxm_p, uint16_t *i
 				tex->overridden = GL_FALSE;
 			}
 			SceGxmTexture tmp_tex;
-			sceGxmSetFragmentTexture(gxm_context, i, vglGetShaderTexture(&tex->gxm_tex, &tmp_tex));
+			backend_set_fragment_texture(i, vglGetShaderTexture(&tex->gxm_tex, &tmp_tex));
 #ifdef HAVE_GLSL_TEXTURE_SIZE
 			update_texture_size_uniform(p->frag_texunits[i], tex);
 #endif
@@ -469,7 +469,7 @@ void _glMultiDrawArrays_CustomShadersIMPL(SceGxmPrimitiveType gxm_p, uint16_t *i
 				tex->overridden = GL_FALSE;
 			}
 			SceGxmTexture tmp_tex;
-			sceGxmSetVertexTexture(gxm_context, i, vglGetShaderTexture(&tex->gxm_tex, &tmp_tex));
+			backend_set_vertex_texture(i, vglGetShaderTexture(&tex->gxm_tex, &tmp_tex));
 #ifndef SAMPLERS_SPEEDHACK
 		}
 #endif
@@ -485,22 +485,22 @@ void _glMultiDrawArrays_CustomShadersIMPL(SceGxmPrimitiveType gxm_p, uint16_t *i
 		SceGxmVertexStream *streams = layout_entry->stream;
 		vertex_layout_setup_ptrs(p, layout_entry->is_packed, lowest, highest - lowest, highest - lowest, ptrs);
 		p->vprog = layout_entry->vprog;
-		sceGxmSetVertexProgram(gxm_context, p->vprog);
+		backend_set_vertex_program(p->vprog);
 		upload_uniforms();
 		for (int j = 0; j < drawcount; j++) {
 			for (int i = 0; i < p->attr_num; i++) {
 				uint8_t attr_idx = p->attr_map[i];
 				if (cur_vao->vertex_attrib_state & (1 << attr_idx)) {
 					if (layout_entry->is_packed) {
-						sceGxmSetVertexStream(gxm_context, i, ptrs[0] + (first[j] - lowest) * streams[0].stride);
+						backend_set_vertex_stream(i, ptrs[0] + (first[j] - lowest) * streams[0].stride);
 					} else {
-						sceGxmSetVertexStream(gxm_context, i, ptrs[i] + (first[j] - lowest) * streams[i].stride);
+						backend_set_vertex_stream(i, ptrs[i] + (first[j] - lowest) * streams[i].stride);
 					}
 				} else if (!j) {
-					sceGxmSetVertexStream(gxm_context, i, cur_vao->vertex_attrib_value[attr_idx]);
+					backend_set_vertex_stream(i, cur_vao->vertex_attrib_value[attr_idx]);
 				}
 			}
-			sceGxmDraw(gxm_context, gxm_p, SCE_GXM_INDEX_FORMAT_U16, idx_ptr, count[j]);
+			backend_draw(gxm_p, SCE_GXM_INDEX_FORMAT_U16, idx_ptr, count[j]);
 		}
 #ifdef HAVE_PROFILING
 		shaders_draw_profiler_cnt += sceKernelGetProcessTimeLow() - draw_start;
@@ -619,7 +619,7 @@ void _glMultiDrawArrays_CustomShadersIMPL(SceGxmPrimitiveType gxm_p, uint16_t *i
 #if defined(HAVE_VERTEX_LAYOUT_CACHE) && !defined(STRICT_DRAW_COMPLIANCE) && !defined(DRAW_SPEEDHACK)
 	vertex_layout_cache_insert(p, VERTEX_LAYOUT_MULTI_DRAW, 0, is_packed, GL_FALSE, attributes, streams);
 #endif
-	sceGxmSetVertexProgram(gxm_context, p->vprog);
+	backend_set_vertex_program(p->vprog);
 
 	// Uploading both fragment and vertex uniforms data
 	upload_uniforms();
@@ -632,23 +632,23 @@ void _glMultiDrawArrays_CustomShadersIMPL(SceGxmPrimitiveType gxm_p, uint16_t *i
 			if (is_active) {
 #ifdef STRICT_DRAW_COMPLIANCE
 				if (is_packed[i]) {
-					sceGxmSetVertexStream(gxm_context, i, ptrs[0] + (first[j] - lowest) * streams[0].stride);
+					backend_set_vertex_stream(i, ptrs[0] + (first[j] - lowest) * streams[0].stride);
 				} else {
-					sceGxmSetVertexStream(gxm_context, i, ptrs[i] + (first[j] - lowest) * streams[i].stride);
+					backend_set_vertex_stream(i, ptrs[i] + (first[j] - lowest) * streams[i].stride);
 				}
 #else
 				if (is_packed) {
-					sceGxmSetVertexStream(gxm_context, i, ptrs[0] + (first[j] - lowest) * streams[0].stride);
+					backend_set_vertex_stream(i, ptrs[0] + (first[j] - lowest) * streams[0].stride);
 				} else {
-					sceGxmSetVertexStream(gxm_context, i, ptrs[i] + (first[j] - lowest) * streams[i].stride);
+					backend_set_vertex_stream(i, ptrs[i] + (first[j] - lowest) * streams[i].stride);
 				}
 #endif
 			} else if (!j) {
-				sceGxmSetVertexStream(gxm_context, i, cur_vao->vertex_attrib_value[attr_idx]);
+				backend_set_vertex_stream(i, cur_vao->vertex_attrib_value[attr_idx]);
 			}
 		}
 		
-		sceGxmDraw(gxm_context, gxm_p, SCE_GXM_INDEX_FORMAT_U16, idx_ptr, count[j]);
+		backend_draw(gxm_p, SCE_GXM_INDEX_FORMAT_U16, idx_ptr, count[j]);
 	}
 	if (!p->has_unaligned_attrs) {
 		for (int i = 0; i < p->attr_num; i++) {
@@ -711,7 +711,7 @@ GLboolean _glDrawArrays_CustomShadersIMPL(GLint first, GLsizei count, GLboolean 
 				tex->overridden = GL_FALSE;
 			}
 			SceGxmTexture tmp_tex;
-			sceGxmSetFragmentTexture(gxm_context, i, vglGetShaderTexture(&tex->gxm_tex, &tmp_tex));
+			backend_set_fragment_texture(i, vglGetShaderTexture(&tex->gxm_tex, &tmp_tex));
 #ifdef HAVE_GLSL_TEXTURE_SIZE
 			update_texture_size_uniform(p->frag_texunits[i], tex);
 #endif
@@ -750,7 +750,7 @@ GLboolean _glDrawArrays_CustomShadersIMPL(GLint first, GLsizei count, GLboolean 
 				tex->overridden = GL_FALSE;
 			}
 			SceGxmTexture tmp_tex;
-			sceGxmSetVertexTexture(gxm_context, i, vglGetShaderTexture(&tex->gxm_tex, &tmp_tex));
+			backend_set_vertex_texture(i, vglGetShaderTexture(&tex->gxm_tex, &tmp_tex));
 #ifndef SAMPLERS_SPEEDHACK
 		}
 #endif
@@ -766,18 +766,18 @@ GLboolean _glDrawArrays_CustomShadersIMPL(GLint first, GLsizei count, GLboolean 
 		void *ptrs[VERTEX_ATTRIBS_NUM];
 		vertex_layout_setup_ptrs(p, layout_entry->is_packed, first, count, count, ptrs);
 		p->vprog = layout_entry->vprog;
-		sceGxmSetVertexProgram(gxm_context, p->vprog);
+		backend_set_vertex_program(p->vprog);
 		upload_uniforms();
 		for (int i = 0; i < p->attr_num; i++) {
 			uint8_t attr_idx = p->attr_map[i];
 			if (cur_vao->vertex_attrib_state & (1 << attr_idx)) {
 				if (layout_entry->is_packed) {
-					sceGxmSetVertexStream(gxm_context, i, ptrs[0]);
+					backend_set_vertex_stream(i, ptrs[0]);
 				} else {
-					sceGxmSetVertexStream(gxm_context, i, ptrs[i]);
+					backend_set_vertex_stream(i, ptrs[i]);
 				}
 			} else {
-				sceGxmSetVertexStream(gxm_context, i, cur_vao->vertex_attrib_value[attr_idx]);
+				backend_set_vertex_stream(i, cur_vao->vertex_attrib_value[attr_idx]);
 			}
 		}
 #ifdef HAVE_PROFILING
@@ -912,7 +912,7 @@ GLboolean _glDrawArrays_CustomShadersIMPL(GLint first, GLsizei count, GLboolean 
 #if defined(HAVE_VERTEX_LAYOUT_CACHE) && !defined(STRICT_DRAW_COMPLIANCE) && !defined(DRAW_SPEEDHACK)
 	vertex_layout_cache_insert(p, VERTEX_LAYOUT_ARRAYS, layout_variant, is_packed, GL_FALSE, attributes, streams);
 #endif
-	sceGxmSetVertexProgram(gxm_context, p->vprog);
+	backend_set_vertex_program(p->vprog);
 
 	// Uploading both fragment and vertex uniforms data
 	upload_uniforms();
@@ -923,16 +923,16 @@ GLboolean _glDrawArrays_CustomShadersIMPL(GLint first, GLsizei count, GLboolean 
 		GLboolean is_active = (cur_vao->vertex_attrib_state & (1 << attr_idx)) ? GL_TRUE : GL_FALSE;
 		if (is_active) {
 #ifdef DRAW_SPEEDHACK
-			sceGxmSetVertexStream(gxm_context, i, ptrs[i]);
+			backend_set_vertex_stream(i, ptrs[i]);
 #else
 #ifdef STRICT_DRAW_COMPLIANCE
-			sceGxmSetVertexStream(gxm_context, i, is_packed[i] ? ptrs[0] : ptrs[i]);
+			backend_set_vertex_stream(i, is_packed[i] ? ptrs[0] : ptrs[i]);
 #else
-			sceGxmSetVertexStream(gxm_context, i, is_packed ? ptrs[0] : ptrs[i]);
+			backend_set_vertex_stream(i, is_packed ? ptrs[0] : ptrs[i]);
 #endif
 #endif
 		} else {
-			sceGxmSetVertexStream(gxm_context, i, cur_vao->vertex_attrib_value[attr_idx]);
+			backend_set_vertex_stream(i, cur_vao->vertex_attrib_value[attr_idx]);
 		}
 		if (!p->has_unaligned_attrs) {
 			attributes[i].regIndex = i;
@@ -994,7 +994,7 @@ GLboolean _glDrawElements_CustomShadersIMPL(uint16_t *idx_buf, GLsizei count, ui
 				tex->overridden = GL_FALSE;
 			}
 			SceGxmTexture tmp_tex;
-			sceGxmSetFragmentTexture(gxm_context, i, vglGetShaderTexture(&tex->gxm_tex, &tmp_tex));
+			backend_set_fragment_texture(i, vglGetShaderTexture(&tex->gxm_tex, &tmp_tex));
 #ifdef HAVE_GLSL_TEXTURE_SIZE
 			update_texture_size_uniform(p->frag_texunits[i], tex);
 #endif
@@ -1033,7 +1033,7 @@ GLboolean _glDrawElements_CustomShadersIMPL(uint16_t *idx_buf, GLsizei count, ui
 				tex->overridden = GL_FALSE;
 			}
 			SceGxmTexture tmp_tex;
-			sceGxmSetVertexTexture(gxm_context, i, vglGetShaderTexture(&tex->gxm_tex, &tmp_tex));
+			backend_set_vertex_texture(i, vglGetShaderTexture(&tex->gxm_tex, &tmp_tex));
 #ifndef SAMPLERS_SPEEDHACK
 		}
 #endif
@@ -1071,18 +1071,18 @@ GLboolean _glDrawElements_CustomShadersIMPL(uint16_t *idx_buf, GLsizei count, ui
 			void *ptrs[VERTEX_ATTRIBS_NUM];
 			vertex_layout_setup_ptrs(p, layout_entry->is_packed, 0, top_idx, top_idx, ptrs);
 			p->vprog = layout_entry->vprog;
-			sceGxmSetVertexProgram(gxm_context, p->vprog);
+			backend_set_vertex_program(p->vprog);
 			upload_uniforms();
 			for (int i = 0; i < p->attr_num; i++) {
 				uint8_t attr_idx = p->attr_map[i];
 				if (cur_vao->vertex_attrib_state & (1 << attr_idx)) {
 					if (layout_entry->is_packed) {
-						sceGxmSetVertexStream(gxm_context, i, ptrs[0]);
+						backend_set_vertex_stream(i, ptrs[0]);
 					} else {
-						sceGxmSetVertexStream(gxm_context, i, ptrs[i]);
+						backend_set_vertex_stream(i, ptrs[i]);
 					}
 				} else {
-					sceGxmSetVertexStream(gxm_context, i, cur_vao->vertex_attrib_value[attr_idx]);
+					backend_set_vertex_stream(i, cur_vao->vertex_attrib_value[attr_idx]);
 				}
 			}
 #ifdef HAVE_PROFILING
@@ -1262,7 +1262,7 @@ GLboolean _glDrawElements_CustomShadersIMPL(uint16_t *idx_buf, GLsizei count, ui
 #if defined(HAVE_VERTEX_LAYOUT_CACHE) && !defined(STRICT_DRAW_COMPLIANCE) && !defined(DRAW_SPEEDHACK)
 	vertex_layout_cache_insert(p, VERTEX_LAYOUT_ELEMENTS, (uint8_t)index_type, is_packed, is_full_vbo, attributes, streams);
 #endif
-	sceGxmSetVertexProgram(gxm_context, p->vprog);
+	backend_set_vertex_program(p->vprog);
 
 	// Uploading both fragment and vertex uniforms data
 	upload_uniforms();
@@ -1273,16 +1273,16 @@ GLboolean _glDrawElements_CustomShadersIMPL(uint16_t *idx_buf, GLsizei count, ui
 		GLboolean is_active = (cur_vao->vertex_attrib_state & (1 << attr_idx)) ? GL_TRUE : GL_FALSE;
 		if (is_active) {
 #ifdef DRAW_SPEEDHACK
-			sceGxmSetVertexStream(gxm_context, i, ptrs[i]);
+			backend_set_vertex_stream(i, ptrs[i]);
 #else
 #ifdef STRICT_DRAW_COMPLIANCE
-			sceGxmSetVertexStream(gxm_context, i, is_packed[i] ? ptrs[0] : ptrs[i]);
+			backend_set_vertex_stream(i, is_packed[i] ? ptrs[0] : ptrs[i]);
 #else
-			sceGxmSetVertexStream(gxm_context, i, is_packed ? ptrs[0] : ptrs[i]);
+			backend_set_vertex_stream(i, is_packed ? ptrs[0] : ptrs[i]);
 #endif
 #endif
 		} else {
-			sceGxmSetVertexStream(gxm_context, i, cur_vao->vertex_attrib_value[attr_idx]);
+			backend_set_vertex_stream(i, cur_vao->vertex_attrib_value[attr_idx]);
 		}
 		if (!p->has_unaligned_attrs) {
 			attributes[i].regIndex = i;
@@ -1311,7 +1311,7 @@ void _vglDrawObjects_CustomShadersIMPL() {
 	setup_frag_program();
 
 	// Setting up required vertex shader
-	sceGxmSetVertexProgram(gxm_context, p->vprog);
+	backend_set_vertex_program(p->vprog);
 
 	// Uploading textures on relative texture units
 	for (int i = 0; i < p->max_frag_texunit_idx; i++) {
@@ -1323,7 +1323,7 @@ void _vglDrawObjects_CustomShadersIMPL() {
 			tex->last_frame = vgl_framecount;
 #endif
 			SceGxmTexture tmp_tex;
-			sceGxmSetFragmentTexture(gxm_context, i, vglGetShaderTexture(&tex->gxm_tex, &tmp_tex));
+			backend_set_fragment_texture(i, vglGetShaderTexture(&tex->gxm_tex, &tmp_tex));
 #ifdef HAVE_GLSL_TEXTURE_SIZE
 			update_texture_size_uniform(p->frag_texunits[i], tex);
 #endif
