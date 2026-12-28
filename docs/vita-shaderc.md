@@ -34,7 +34,7 @@ vita-shaderc --es100 --pair shader.vert shader.frag -o shader_f.gxp
 | GLSL ES 1.00 (`attribute`, `varying`, `gl_FragColor`, `texture2D`) | works with `--es100`: attributes, uniforms, arrays, two samplers |
 | GLSL ES 1.00 names that are keywords of GLSL 4.50, for example `sample` | the GXP says `vsc_es_sample`; vitaGL2 does not find it under the old name yet |
 | `gl_FragCoord` in GLSL ES 1.00 | counts from the top (warning of the compiler); vitaGL2 does not correct that for GXPs, not tested |
-| Drawing | not tested, the PC tests do not draw |
+| Drawing | works on the Vita in `samples/webgl_water`: 9 programs in GLSL ES 1.00, also textures in the vertex shader, cube maps, derivatives and half float targets. Shaders with jumps that differ between pixels hung the GPU there, see its README |
 
 ## What vita-shaderc needs next
 

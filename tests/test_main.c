@@ -370,6 +370,22 @@ static void texture_parameters(void) {
 	ERROR(GL_INVALID_ENUM);
 }
 
+/* OES_texture_half_float: the internal format is GL_RGBA, only the type says how the numbers are stored */
+static void half_float_texture(void) {
+	start();
+	GLuint t;
+	glGenTextures(1, &t);
+	glBindTexture(GL_TEXTURE_2D, t);
+	static unsigned short data[8 * 8 * 4];
+	for (int i = 0; i < 8 * 8 * 4; i++) data[i] = 0xBC00 + i;
+	static const GLint formats[] = {GL_RGBA, GL_RGBA16F};
+	for (int i = 0; i < 2; i++) {
+		glTexImage2D(GL_TEXTURE_2D, 0, formats[i], 8, 8, 0, GL_RGBA, GL_HALF_FLOAT_OES, data);
+		ERROR(GL_NO_ERROR);
+		CHECK(!memcmp(vglGetTexDataPointer(GL_TEXTURE_2D), data, sizeof(data)));
+	}
+}
+
 static void renderbuffer_parameters(void) {
 	start();
 	GLuint r;
@@ -454,4 +470,4 @@ const test_case test_cases[] = {
 	T(link_without_shaders), T(info_log_is_terminated), T(link_again), T(source_can_be_replaced),
 	T(delete_program_frees_all), T(bad_names), T(program_binary), T(detach), T(link_with_other_shader),
 	T(read_uniforms), T(buffer_names), T(texture_parameters), T(renderbuffer_parameters), T(precision),
-	T(es100_shaders), {0}};
+	T(es100_shaders), T(half_float_texture), {0}};

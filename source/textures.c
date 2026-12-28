@@ -755,6 +755,9 @@ static inline __attribute__((always_inline)) void _glTexImage2D_FlatIMPL(texture
 		case GL_HALF_FLOAT:
 		case GL_HALF_FLOAT_OES:
 			data_bpp = 8;
+			if (internalFormat == GL_RGBA) {
+				internalFormat = GL_RGBA16F; // In OpenGL ES 2.0 (OES_texture_half_float) only the type tells that these are half floats
+			}
 			fast_store = GL_TRUE; // TODO: For now we assume half float textures are always stored with same internalformat
 			break;
 		case GL_UNSIGNED_BYTE:

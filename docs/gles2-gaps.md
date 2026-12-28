@@ -1,7 +1,7 @@
 # OpenGL ES 2.0: what is missing or different
 
 State after the first step of vitaGL2. Everything here was found by reading the code or with the tests on the PC
-(`tests/run.py`). Nothing has been compared with real hardware yet.
+(`tests/run.py`). `samples/webgl_water` has run on a real Vita (firmware 3.60); nothing else has yet.
 
 ## Missing functions
 
@@ -28,6 +28,8 @@ State after the first step of vitaGL2. Everything here was found by reading the 
 * Unknown shader and program names give `GL_INVALID_VALUE` instead of a crash (not with `SKIP_ERROR_HANDLING`).
 * Deleting a buffer without storage also unbinds it.
 * Memory of replaced shader sources and of shader logs is freed.
+* `glTexImage2D` with `GL_RGBA` as internal format and `GL_HALF_FLOAT_OES` makes a half float texture, as
+  OES_texture_half_float says. vitaGL made one with 8 bits per channel and copied the wrong data into it.
 * The library compiles with `HAVE_PTHREAD=1` again.
 
 ## Known differences from the specification
@@ -38,6 +40,8 @@ State after the first step of vitaGL2. Everything here was found by reading the 
 * `glCompileShader` and `vglShaderGxpBinary` on a shader that a linked program uses change that program.
 * `glGetActiveUniform` and `glGetUniformfv` describe matrices as arrays of vectors if the program came from
   `vglShaderGxpBinary`: a GXP does not say what was a matrix.
+* If a vertex shader reads a texture that was just rendered, vitaGL2 does not wait for the rendering. Call `glFinish`
+  in between.
 * `glValidateProgram` only repeats the result of the link.
 * Fixed function drawing makes its Cg shaders at run time and therefore needs `libshacccg.suprx`.
 * `glGetString(GL_VERSION)` says OpenGL ES 2.0 although the points above are open.
