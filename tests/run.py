@@ -11,6 +11,7 @@ is no GPU, so the tests see calls and memory, not pictures. Each test starts in
 a fresh machine. Unicorn is a Python package; if Windows does not have it, WSL
 is used (WSL_DISTRO, default Ubuntu-24.04).
 """
+import concurrent.futures
 import os
 import re
 import subprocess
@@ -160,8 +161,11 @@ def run(names):
             symbols.append((int(p[0], 16), p[2]))
     known = emulate(None, elf, symbols)[1].split()
     bad = 0
-    for n in names or known:
-        code, out, stubs = emulate(n, elf, symbols) if n in known else (3, "FAILED there is no such test\n", {})
+
+    def one(n):
+        return emulate(n, elf, symbols) if n in known else (3, "FAILED there is no such test\n", {})
+    pool = concurrent.futures.ThreadPoolExecutor(4)  # each test has a machine of its own
+    for n, (code, out, stubs) in zip(names or known, pool.map(one, names or known)):
         bad += code != 0
         reason = next((x for x in out.splitlines() if x.startswith("FAILED")), "")
         print(f"{'ok  ' if code == 0 else 'FAIL'} {n} {reason[7:]}", flush=True)

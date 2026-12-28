@@ -52,6 +52,7 @@ static void *take(size_t size, size_t align) {
 }
 void *memalign(size_t align, size_t size) {
 	if (align < 16) align = 16;
+	if (size > sizeof(arena) / 2) return NULL;
 	uint8_t *p = take(sizeof(head) + align + size + 4, align);
 	p = (uint8_t *)(((uintptr_t)p + sizeof(head) + align - 1) & ~(align - 1));
 	head *h = (head *)p - 1;
@@ -80,10 +81,10 @@ void free(void *p) {
 	memset(p, 0xDD, h->size); /* never reused: use after free reads 0xDD */
 	test_live_blocks--;
 }
-void *calloc(size_t n, size_t size) { return memset(malloc(n * size), 0, n * size); }
+void *calloc(size_t n, size_t size) { if (n * size > sizeof(arena) / 2) return NULL; return memset(malloc(n * size), 0, n * size); }
 void *realloc(void *p, size_t size) {
 	void *r = malloc(size);
-	if (p) {
+	if (p && r) {
 		size_t old = check(p)->size;
 		memcpy(r, p, old < size ? old : size);
 		free(p);
@@ -128,7 +129,7 @@ void *sceKernelGetTLSAddr(int key) {
 	return tls[key & 255];
 }
 int sceAppMgrGetBudgetInfo(SceAppMgrBudgetInfo *info) { return -1; } /* a game, not a system app */
-int sceDisplayGetMaximumFrameBufResolution(int *w, int *h) { return 0; }
+int sceDisplayGetMaximumFrameBufResolution(int *w, int *h) { *w = 1920; *h = 1088; return 0; }
 
 /* No shader compiler: the tests load finished programs. */
 int shark_init(const char *path) { return -1; }
@@ -138,9 +139,41 @@ int sceGxmVshInitialize(const SceGxmInitializeParams *p) { return 0; }
 int sceGxmCreateContext(const SceGxmContextParams *p, SceGxmContext **c) { *c = p->hostMem; return 0; }
 int sceGxmShaderPatcherCreate(const SceGxmShaderPatcherParams *p, SceGxmShaderPatcher **out) { *out = (SceGxmShaderPatcher *)blocks; return 0; }
 volatile unsigned int *sceGxmGetNotificationRegion(void) { static unsigned int region[512]; return region; }
-int sceGxmCreateRenderTarget(const SceGxmRenderTargetParams *p, SceGxmRenderTarget **out) { *out = (SceGxmRenderTarget *)blocks; return 0; }
 
 test_gxm_state test_gxm;
+static void event(char c) {
+	if (test_gxm.events < sizeof(test_gxm.log) - 1) test_gxm.log[test_gxm.events++] = c;
+	test_gxm.log[test_gxm.events] = 0;
+}
+int sceGxmCreateRenderTarget(const SceGxmRenderTargetParams *p, SceGxmRenderTarget **out) {
+	uint32_t *t = take(16, 16);
+	*t = LIVE;
+	*out = (SceGxmRenderTarget *)t;
+	test_gxm.render_targets++;
+	return 0;
+}
+int sceGxmDestroyRenderTarget(SceGxmRenderTarget *t) {
+	if (*(uint32_t *)t != LIVE) test_fail("mock.c", 0, "a render target is destroyed twice");
+	*(uint32_t *)t = DEAD;
+	test_gxm.render_targets--;
+	return 0;
+}
+/* The GPU of the tests is done with a scene as soon as it ends */
+int sceGxmBeginScene(SceGxmContext *c, unsigned int flags, const SceGxmRenderTarget *t, const SceGxmValidRegion *r, SceGxmSyncObject *v, SceGxmSyncObject *f, const SceGxmColorSurface *s, const SceGxmDepthStencilSurface *d) { event('B'); return 0; }
+int sceGxmEndScene(SceGxmContext *c, const SceGxmNotification *v, const SceGxmNotification *f) {
+	event('E');
+	if (f) *f->address = f->value;
+	return 0;
+}
+void sceGxmFinish(SceGxmContext *c) { event('F'); }
+int sceGxmDisplayQueueAddEntry(SceGxmSyncObject *o, SceGxmSyncObject *n, const void *data) { event('S'); return 0; }
+int sceGxmDisplayQueueFinish(void) { event('Q'); return 0; }
+int sceGxmTransferFinish(void) { event('t'); return 0; }
+int sceGxmTransferCopy(uint32_t w, uint32_t h, uint32_t key, uint32_t mask, SceGxmTransferColorKeyMode mode, SceGxmTransferFormat sf, SceGxmTransferType st, const void *s, uint32_t sx, uint32_t sy, int32_t ss, SceGxmTransferFormat df, SceGxmTransferType dt, void *d, uint32_t dx, uint32_t dy, int32_t ds, SceGxmSyncObject *o, uint32_t flags, const SceGxmNotification *n) { event('C'); return 0; }
+int sceGxmTransferDownscale(SceGxmTransferFormat sf, const void *s, unsigned int sx, unsigned int sy, unsigned int sw, unsigned int sh, int ss, SceGxmTransferFormat df, void *d, unsigned int dx, unsigned int dy, int ds, SceGxmSyncObject *o, unsigned int flags, const SceGxmNotification *n) { event('D'); return 0; }
+int sceGxmColorSurfaceInit(SceGxmColorSurface *s, SceGxmColorFormat f, SceGxmColorSurfaceType t, SceGxmColorSurfaceScaleMode m, SceGxmOutputRegisterSize r, unsigned int w, unsigned int h, unsigned int stride, void *data) { *(void **)s = data; return 0; }
+void *sceGxmColorSurfaceGetData(const SceGxmColorSurface *s) { return *(void **)s; }
+
 struct SceGxmRegisteredProgram { const SceGxmProgram *program; };
 int sceGxmShaderPatcherRegisterProgram(SceGxmShaderPatcher *s, const SceGxmProgram *program, SceGxmShaderPatcherId *id) {
 	if (*(const uint32_t *)program != 0x00505847) return SCE_GXM_ERROR_INVALID_VALUE;
@@ -206,12 +239,15 @@ void test_fail(const char *file, int line, const char *what) {
 extern void (*__init_array_start[])(void), (*__init_array_end[])(void);
 void test_start(const char *name) {
 	for (void (**f)(void) = __init_array_start; f < __init_array_end; f++) (*f)();
-	for (const test_case *t = test_cases; t->name; t++) {
-		if (!name) {
-			sceClibPrintf("%s\n", t->name);
-		} else if (!strcmp(t->name, name)) {
-			t->run();
-			test_exit(0);
+	static const test_case *const all[] = {test_cases, memory_cases};
+	for (int i = 0; i < 2; i++) {
+		for (const test_case *t = all[i]; t->name; t++) {
+			if (!name) {
+				sceClibPrintf("%s\n", t->name);
+			} else if (!strcmp(t->name, name)) {
+				t->run();
+				test_exit(0);
+			}
 		}
 	}
 	test_exit(name ? 3 : 0);
