@@ -80,6 +80,12 @@ sampler *samplers[COMBINED_TEXTURE_IMAGE_UNITS_NUM] = {NULL}; // Sampler objects
 void *color_table = NULL; // Current in-use color table
 int8_t server_texture_unit = 0; // Current in use server side texture unit
 int unpack_row_len = 0; // Current setting for GL_UNPACK_ROW_LENGTH
+int unpack_alignment = 4; // Current setting for GL_UNPACK_ALIGNMENT
+
+// Distance in bytes between two rows of the data that the application passes
+static inline __attribute__((always_inline)) uint32_t unpack_stride(uint32_t width, uint32_t bpp) {
+	return VGL_ALIGN((unpack_row_len ? unpack_row_len : width) * bpp, unpack_alignment);
+}
 
 static inline __attribute__((always_inline)) void _glTexParameterx(texture *tex, GLenum target, GLenum pname, GLfixed param) {
 	switch (target) {
@@ -586,7 +592,7 @@ static inline __attribute__((always_inline)) void _glTexImage2D_CubeIMPL(texture
 	// Allocating texture/mipmaps depending on user call
 	tex->format = src_format;
 	if (level == 0) { // FIXME: Add proper mipmaps support
-		gpu_alloc_cube_texture(width, height, tex_format, src_format, data, tex, data_bpp, index);
+		gpu_alloc_cube_texture(width, height, tex_format, src_format, data, unpack_stride(width, data_bpp), tex, data_bpp, index);
 	}
 
 	// Setting texture parameters
@@ -907,7 +913,7 @@ static inline __attribute__((always_inline)) void _glTexImage2D_FlatIMPL(texture
 	tex->format = tex_format;
 	if (level == 0) {
 		if (tex->write_cb) {
-			gpu_alloc_texture(width, height, tex_format, data, tex, data_bpp, read_cb, tex->write_cb, fast_store);
+			gpu_alloc_texture(width, height, tex_format, data, unpack_stride(width, data_bpp), tex, data_bpp, read_cb, tex->write_cb, fast_store);
 		} else {
 			// FIXME: NPOT textures are not supported in dxt_compress for now so we make the texture POT prior runtime compressing it
 			int pot_w = 1;
@@ -924,9 +930,9 @@ static inline __attribute__((always_inline)) void _glTexImage2D_FlatIMPL(texture
 			if ((uintptr_t)read_cb != (uintptr_t)read_rgba8888) {
 				target_data = vglMalloc(pot_w * pot_h * 4);
 				if (data) {
-					uint8_t *src = (uint8_t *)data;
 					uint32_t *dst = target_data;
 					for (int y = 0; y < height; y++) {
+						uint8_t *src = (uint8_t *)data + unpack_stride(width, data_bpp) * y;
 						for (int x = 0; x < width; x++) {
 							uint32_t clr = read_cb(src);
 							write_rgba8888_inlined(dst++, clr);
@@ -935,13 +941,12 @@ static inline __attribute__((always_inline)) void _glTexImage2D_FlatIMPL(texture
 						dst = &dst[pot_w - width];
 					}
 				}
-			} else if (pot_w != width || pot_h != height) {
+			} else if (pot_w != width || pot_h != height || unpack_stride(width, 4) != width * 4) {
 				target_data = vglMalloc(pot_w * pot_h * 4);
 				if (data) {
-					uint32_t *src = (uint32_t *)data;
 					uint32_t *dst = target_data;
 					for (int y = 0; y < height; y++) {
-						vgl_fast_memcpy(&dst[pot_w * y], &src[width * y], width * 4);
+						vgl_fast_memcpy(&dst[pot_w * y], (uint8_t *)data + unpack_stride(width, 4) * y, width * 4);
 					}
 				}
 			}
@@ -1290,7 +1295,7 @@ static inline __attribute__((always_inline)) void _glTexSubImage2D(texture *tex,
 		if (fast_store) { // Internal format and input format are the same, we can take advantage of this
 			uint8_t *data = (uint8_t *)pixels;
 			uint32_t line_size = width * bpp;
-			uint32_t src_stride = (unpack_row_len ? unpack_row_len : width) * bpp;
+			uint32_t src_stride = unpack_stride(width, bpp);
 			if (xoffset == 0 && line_size == src_stride && src_stride == mip_stride) {
 				vgl_fast_memcpy(ptr, data, line_size * height);
 			} else {
@@ -1310,10 +1315,7 @@ static inline __attribute__((always_inline)) void _glTexSubImage2D(texture *tex,
 					data += data_bpp;
 					ptr += bpp;
 				}
-				if (unpack_row_len) {
-					data = (uint8_t *)pixels + unpack_row_len * data_bpp;
-					pixels = data;
-				}
+				data = (uint8_t *)pixels + unpack_stride(width, data_bpp) * (i + 1);
 				ptr = ptr_line + mip_stride;
 				ptr_line = ptr;
 			}
@@ -1705,7 +1707,7 @@ void _glCompressedTexImage2D(texture *tex, GLenum target, GLint level, GLenum in
 						}
 					} else {
 						if (target == GL_TEXTURE_2D) {
-							gpu_alloc_texture(width, height, tex_format, decompressed_data, tex, data_bpp, NULL, NULL, GL_TRUE);
+							gpu_alloc_texture(width, height, tex_format, decompressed_data, width * data_bpp, tex, data_bpp, NULL, NULL, GL_TRUE);
 						} else {
 							SceGxmTransferFormat trans_fmt;
 							switch (tex_format) {
@@ -1718,7 +1720,7 @@ void _glCompressedTexImage2D(texture *tex, GLenum target, GLint level, GLenum in
 								trans_fmt = SCE_GXM_TRANSFER_FORMAT_U8U8U8U8_ABGR;
 								break;
 							}
-							gpu_alloc_cube_texture(width, height, tex_format, trans_fmt, decompressed_data, tex, data_bpp, target - GL_TEXTURE_CUBE_MAP_POSITIVE_X);	
+							gpu_alloc_cube_texture(width, height, tex_format, trans_fmt, decompressed_data, width * data_bpp, tex, data_bpp, target - GL_TEXTURE_CUBE_MAP_POSITIVE_X);	
 						}
 					}
 				} else if (read_cb) {
@@ -1769,6 +1771,14 @@ void glPixelStorei(GLenum pname, GLint param) {
 	switch (pname) {
 	case GL_UNPACK_ROW_LENGTH:
 		unpack_row_len = param;
+		break;
+	case GL_UNPACK_ALIGNMENT:
+#ifndef SKIP_ERROR_HANDLING
+		if (param != 1 && param != 2 && param != 4 && param != 8) {
+			SET_GL_ERROR_WITH_VALUE(GL_INVALID_VALUE, param)
+		}
+#endif
+		unpack_alignment = param;
 		break;
 	default:
 		SET_GL_ERROR_WITH_VALUE(GL_INVALID_ENUM, pname)
@@ -2409,7 +2419,12 @@ void glCopyTexImage2D(GLenum target, GLint level, GLenum internalformat, GLint x
 #endif
 	void *tmp = vglMalloc(width * height * 4);
 	glReadPixels(x, y, width, height, GL_RGBA, GL_UNSIGNED_BYTE, tmp);
+	const int row_len = unpack_row_len, alignment = unpack_alignment; // tmp has rows without padding
+	unpack_row_len = 0;
+	unpack_alignment = 1;
 	glTexImage2D(target, level, internalformat, width, height, border, GL_RGBA, GL_UNSIGNED_BYTE, tmp);
+	unpack_row_len = row_len;
+	unpack_alignment = alignment;
 	vgl_free(tmp);
 }
 
@@ -2428,7 +2443,12 @@ void glCopyTextureImage2D(GLuint tex_id, GLint level, GLenum internalformat, GLi
 #endif
 	void *tmp = vglMalloc(width * height * 4);
 	glReadPixels(x, y, width, height, GL_RGBA, GL_UNSIGNED_BYTE, tmp);
+	const int row_len = unpack_row_len, alignment = unpack_alignment; // tmp has rows without padding
+	unpack_row_len = 0;
+	unpack_alignment = 1;
 	glTextureImage2D(tex_id, level, internalformat, width, height, border, GL_RGBA, GL_UNSIGNED_BYTE, tmp);
+	unpack_row_len = row_len;
+	unpack_alignment = alignment;
 	vgl_free(tmp);
 }
 
@@ -2463,7 +2483,12 @@ void glCopyTexSubImage2D(GLenum target, GLint level, GLint xoffset, GLint yoffse
 #endif
 	void *tmp = vglMalloc(width * height * 4);
 	glReadPixels(x, y, width, height, GL_RGBA, GL_UNSIGNED_BYTE, tmp);
+	const int row_len = unpack_row_len, alignment = unpack_alignment; // tmp has rows without padding
+	unpack_row_len = 0;
+	unpack_alignment = 1;
 	glTexSubImage2D(target, level, xoffset, yoffset, width, height, GL_RGBA, GL_UNSIGNED_BYTE, tmp);
+	unpack_row_len = row_len;
+	unpack_alignment = alignment;
 	vgl_free(tmp);
 }
 
@@ -2478,7 +2503,12 @@ void glCopyTextureSubImage2D(GLuint tex_id, GLint level, GLint xoffset, GLint yo
 #endif
 	void *tmp = vglMalloc(width * height * 4);
 	glReadPixels(x, y, width, height, GL_RGBA, GL_UNSIGNED_BYTE, tmp);
+	const int row_len = unpack_row_len, alignment = unpack_alignment; // tmp has rows without padding
+	unpack_row_len = 0;
+	unpack_alignment = 1;
 	glTextureSubImage2D(tex_id, level, xoffset, yoffset, width, height, GL_RGBA, GL_UNSIGNED_BYTE, tmp);
+	unpack_row_len = row_len;
+	unpack_alignment = alignment;
 	vgl_free(tmp);
 }
 

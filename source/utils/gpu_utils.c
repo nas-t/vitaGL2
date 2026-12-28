@@ -308,7 +308,7 @@ void *gpu_alloc_palette(const void *data, uint32_t w, uint32_t bpe) {
 	return texture_palette;
 }
 
-void gpu_alloc_cube_texture(uint32_t w, uint32_t h, SceGxmTextureFormat format, SceGxmTransferFormat src_format, const void *data, texture *tex, uint8_t src_bpp, int index) {
+void gpu_alloc_cube_texture(uint32_t w, uint32_t h, SceGxmTextureFormat format, SceGxmTransferFormat src_format, const void *data, uint32_t src_stride, texture *tex, uint8_t src_bpp, int index) {
 	// If there's already a texture in passed texture object we first dealloc it
 	if (tex->status == TEX_VALID && tex->faces_counter >= 6) {
 		gpu_free_texture_data(tex);
@@ -329,9 +329,11 @@ void gpu_alloc_cube_texture(uint32_t w, uint32_t h, SceGxmTextureFormat format, 
 		uint8_t *texture_data = (uint8_t *)base_texture_data + face_size * index;
 
 		if (data) {
-			const int tex_size = w * h * bpp;
-			void *mapped_data = gpu_alloc_mapped_temp(tex_size);
-			vgl_fast_memcpy(mapped_data, data, tex_size);
+			const uint32_t line_size = w * src_bpp;
+			uint8_t *mapped_data = (uint8_t *)gpu_alloc_mapped_temp(line_size * h);
+			for (int i = 0; i < h; i++) {
+				vgl_fast_memcpy(mapped_data + line_size * i, (const uint8_t *)data + src_stride * i, line_size);
+			}
 			SceGxmTransferFormat dst_fmt = tex_format_to_transfer(format);
 			sceGxmTransferCopy(
 				w, h, 0, 0, SCE_GXM_TRANSFER_COLORKEY_NONE,
@@ -359,7 +361,7 @@ void gpu_alloc_cube_texture(uint32_t w, uint32_t h, SceGxmTextureFormat format, 
 	}
 }
 
-void gpu_alloc_texture(uint32_t w, uint32_t h, SceGxmTextureFormat format, const void *data, texture *tex, uint8_t src_bpp, uint32_t (*read_cb)(void *), void (*write_cb)(void *, uint32_t), GLboolean fast_store) {
+void gpu_alloc_texture(uint32_t w, uint32_t h, SceGxmTextureFormat format, const void *data, uint32_t src_stride, texture *tex, uint8_t src_bpp, uint32_t (*read_cb)(void *), void (*write_cb)(void *, uint32_t), GLboolean fast_store) {
 	// If there's already a texture in passed texture object we first dealloc it
 	if (tex->status == TEX_VALID) {
 		gpu_free_texture_data(tex);
@@ -379,19 +381,20 @@ void gpu_alloc_texture(uint32_t w, uint32_t h, SceGxmTextureFormat format, const
 			uint8_t *src = (uint8_t *)data;
 			uint8_t *dst;
 			if (fast_store) { // Internal Format and Data Format are the same, we can just use vgl_fast_memcpy for better performance
-				if (aligned_w == w) { // Texture size is already aligned, we can use a single vgl_fast_memcpy for better performance
+				if (aligned_w == w && src_stride == w * bpp) { // Texture size is already aligned, we can use a single vgl_fast_memcpy for better performance
 					vgl_fast_memcpy(texture_data, src, tex_size);
 				} else {
 					uint32_t line_size = w * bpp;
 					for (int i = 0; i < h; i++) {
 						dst = ((uint8_t *)texture_data) + (aligned_w * bpp) * i;
 						vgl_fast_memcpy(dst, src, line_size);
-						src += line_size;
+						src += src_stride;
 					}
 				}
 			} else { // Different internal and data formats, we need to go with slower callbacks system
 				for (int i = 0; i < h; i++) {
 					dst = ((uint8_t *)texture_data) + (aligned_w * bpp) * i;
+					src = (uint8_t *)data + src_stride * i;
 					for (int j = 0; j < w; j++) {
 						uint32_t clr = read_cb(src);
 						write_cb(dst, clr);

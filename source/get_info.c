@@ -568,7 +568,7 @@ void glGetIntegerv(GLenum pname, GLint *data) {
 		*data = unpack_row_len;
 		break;
 	case GL_UNPACK_ALIGNMENT:
-		*data = 1;
+		*data = unpack_alignment;
 		break;
 	case GL_ARRAY_BUFFER_BINDING:
 		*data = vertex_array_unit;

@@ -407,6 +407,36 @@ static void own_mipmap_levels(void) {
 	}
 }
 
+static void unpack_alignment(void) {
+	start();
+	GLuint t;
+	GLint x;
+	glGenTextures(1, &t);
+	glBindTexture(GL_TEXTURE_2D, t);
+	static const unsigned char data[8] = {1, 2, 3, 9, 4, 5, 6, 9};
+	const unsigned char *p;
+	glGetIntegerv(GL_UNPACK_ALIGNMENT, &x);
+	EQUAL(x, 4);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_LUMINANCE, 3, 2, 0, GL_LUMINANCE, GL_UNSIGNED_BYTE, data);
+	p = vglGetTexDataPointer(GL_TEXTURE_2D);
+	EQUAL(p[2], 3);
+	EQUAL(p[8], 4);
+	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_LUMINANCE, 3, 2, 0, GL_LUMINANCE, GL_UNSIGNED_BYTE, data);
+	p = vglGetTexDataPointer(GL_TEXTURE_2D);
+	EQUAL(p[8], 9);
+	EQUAL(p[9], 4);
+	glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+	glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 3, 2, GL_LUMINANCE, GL_UNSIGNED_BYTE, data);
+	EQUAL(((const unsigned char *)vglGetTexDataPointer(GL_TEXTURE_2D))[8], 4);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 3, 2, 0, GL_LUMINANCE, GL_UNSIGNED_BYTE, data); // With conversion
+	p = vglGetTexDataPointer(GL_TEXTURE_2D);
+	EQUAL(p[8 * 4], 4);
+	ERROR(GL_NO_ERROR);
+	glPixelStorei(GL_UNPACK_ALIGNMENT, 3);
+	ERROR(GL_INVALID_VALUE);
+}
+
 static void renderbuffer_parameters(void) {
 	start();
 	GLuint r;
@@ -491,4 +521,4 @@ const test_case test_cases[] = {
 	T(link_without_shaders), T(info_log_is_terminated), T(link_again), T(source_can_be_replaced),
 	T(delete_program_frees_all), T(bad_names), T(program_binary), T(detach), T(link_with_other_shader),
 	T(read_uniforms), T(buffer_names), T(texture_parameters), T(renderbuffer_parameters), T(precision),
-	T(es100_shaders), T(half_float_texture), T(own_mipmap_levels), {0}};
+	T(es100_shaders), T(half_float_texture), T(own_mipmap_levels), T(unpack_alignment), {0}};
