@@ -1,6 +1,6 @@
 # vitaGL2
 
-This repository continues [vitaGL](https://github.com/Rinnegatamante/vitaGL) (starting at commit `0346b5f`, tag `baseline-vitagl-0346b5f`) and stays compatible with it: same library name, same header, same flags. The plan is in [vitaGL2_Entwicklungsplan.md](vitaGL2_Entwicklungsplan.md) (German). What is known to be missing is in [docs/gles2-gaps.md](docs/gles2-gaps.md), how shaders from vita-shaderc are used in [docs/vita-shaderc.md](docs/vita-shaderc.md).
+This repository continues [vitaGL](https://github.com/Rinnegatamante/vitaGL) (starting at commit `0346b5f`, tag `baseline-vitagl-0346b5f`) and stays compatible with it: same library name, same header, same flags. The plan is in [vitaGL2_Entwicklungsplan.md](vitaGL2_Entwicklungsplan.md) (German). What is known to be missing is in [docs/gles2-gaps.md](docs/gles2-gaps.md), how shaders from vita-shaderc are used in [docs/vita-shaderc.md](docs/vita-shaderc.md) and [docs/shader-package.md](docs/shader-package.md).
 
 Without make, for example on Windows, with `VITASDK` set:
 
