@@ -204,10 +204,23 @@ void glBeginQuery(GLenum target, GLuint id) {
 void glEndQuery(GLenum target) {
 	THREAD_SAFE()
 
+#ifndef SKIP_ERROR_HANDLING
+	if (!active_query) {
+		SET_GL_ERROR(GL_INVALID_OPERATION)
+	}
+#endif
 	sceGxmSetFrontVisibilityTestEnable(gxm_context, SCE_GXM_VISIBILITY_TEST_DISABLED);
 	sceGxmSetBackVisibilityTestEnable(gxm_context, SCE_GXM_VISIBILITY_TEST_DISABLED);
 	active_query->sync = query_fence.value + 1;
 	active_query = NULL;
+}
+
+// Ends the scene the query belongs to, otherwise an application that waits for the result waits forever
+static void flush_query(query *q) {
+	if (q->sync > query_fence.value) {
+		dirty_query = GL_TRUE;
+		scene_reset();
+	}
 }
 
 void glGetQueryObjectiv(GLuint id, GLenum pname, GLint *params) {
@@ -236,6 +249,7 @@ void glGetQueryObjectiv(GLuint id, GLenum pname, GLint *params) {
 		}
 		break;
 	case GL_QUERY_RESULT_AVAILABLE:
+		flush_query(q);
 		*params = (q->sync <= *query_fence.address) ? GL_TRUE : GL_FALSE;
 		break;
 	case GL_QUERY_TARGET:
@@ -272,6 +286,7 @@ void glGetQueryObjectuiv(GLuint id, GLenum pname, GLuint *params) {
 		}
 		break;
 	case GL_QUERY_RESULT_AVAILABLE:
+		flush_query(q);
 		*params = (q->sync <= *query_fence.address) ? GL_TRUE : GL_FALSE;
 		break;
 	case GL_QUERY_TARGET:
