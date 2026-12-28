@@ -498,7 +498,7 @@ static inline __attribute__((always_inline)) void patch_fragment_program(SceGxmS
 
 #define recalculate_normal_matrix() matrix4x4_normal_matrix(normal_matrix, modelview_matrix)
 
-#define rebuild_frag_shader(x, y, z, w) patch_fragment_program(x, w, VGL_ACTIVE_MSAA_MODE, &blend_info.info, z, y) // Creates a new patched fragment program with proper blend settings
+#define rebuild_frag_shader(x, y, z, w) patch_fragment_program(x, w, VGL_ACTIVE_MSAA_MODE, active_blend_info(), z, y) // Creates a new patched fragment program with proper blend settings
 
 
 // Struct used for immediate mode vertices
@@ -915,6 +915,11 @@ extern unsigned int gxm_back_buffer_index; // Display back buffer id
 extern unsigned int gxm_front_buffer_index; // Display front buffer id
 extern GLboolean use_extra_mem;
 extern blend_config blend_info;
+// Without blend info the program is opaque, so that the GPU can leave out what lies behind
+static inline const SceGxmBlendInfo *active_blend_info(void) {
+	const SceGxmBlendInfo *info = &blend_info.info;
+	return info->colorMask == SCE_GXM_COLOR_MASK_ALL && info->colorFunc == SCE_GXM_BLEND_FUNC_NONE && info->alphaFunc == SCE_GXM_BLEND_FUNC_NONE ? NULL : info;
+}
 extern SceGxmVertexAttribute vertex_attrib_config[VERTEX_ATTRIBS_NUM];
 extern GLboolean is_rendering_display; // Flag for when we're rendering without a framebuffer object
 extern uint16_t *default_idx_ptr; // sceGxm mapped progressive indices buffer
