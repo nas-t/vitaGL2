@@ -737,6 +737,7 @@ void scene_reset(void) {
 #ifndef TEXTURES_SPEEDHACK
 			active_write_fb->tex->last_frame = vgl_framecount;
 #endif	
+			active_write_fb->tex->target_frame = vgl_framecount;
 			// Double check that colorsurface and target texture are synced
 			if (sceGxmColorSurfaceGetData(&active_write_fb->colorbuffer) != active_write_fb->tex->data) {
 				_glFramebufferTexture2D(active_write_fb, GL_COLOR_ATTACHMENT0, active_write_fb->tex, 1);
@@ -823,6 +824,21 @@ void scene_reset(void) {
 	if (dirty_scissor_state) {
 		update_scissor_test();
 	}
+}
+
+void finish_rendering_to(texture *tex) {
+	if (tex->target_frame == OBJ_NOT_USED || vgl_framecount - tex->target_frame > FRAME_PURGE_FREQ) {
+		return;
+	}
+	
+	// sceGxmFinish does not wait for a scene that is still open
+	if (needs_end_scene && in_use_framebuffer && sceGxmColorSurfaceGetData(&in_use_framebuffer->colorbuffer) == tex->data) {
+		scene_end();
+		needs_end_scene = GL_FALSE;
+		needs_scene_reset = GL_TRUE;
+	}
+	sceGxmFinish(gxm_context);
+	tex->target_frame = OBJ_NOT_USED;
 }
 
 /*
@@ -1074,6 +1090,9 @@ void vglSwapBuffers(GLboolean has_commondialog) {
 	// Perform resolution change if there's one pending
 	if (NEW_DISPLAY_WIDTH) {
 		sceGxmFinish(gxm_context);
+		if (!system_app_mode) {
+			sceGxmDisplayQueueFinish(); // Finished frames may still wait to be shown
+		}
 		sceGxmDestroyRenderTarget(gxm_render_target);
 		if (!system_app_mode) {
 			for (int i = 0; i < gxm_display_buffer_count; i++) {

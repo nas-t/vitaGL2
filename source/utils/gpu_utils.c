@@ -915,13 +915,31 @@ void gpu_alloc_mipmaps(int level, texture *tex) {
 		SceGxmTransferFormat fmt = tex_format_to_transfer(format);
 		size = MAX(size, gpu_get_mipchain_size(orig_w, orig_h, bpp));
 
+		// The first level must be complete before the others can be made from it
+		finish_rendering_to(tex);
+
 		// Reallocating texture with full mipchain size
-		void *texture_data = count <= 0 ? vgl_realloc(tex->data, size) : tex->data;
-		if (count <= 0 && !texture_data) {
-			// Reallocation in the same mspace failed, try manually.
-			texture_data = gpu_alloc_mapped_for_gpu(size);
-			vgl_memcpy(texture_data, tex->data, VGL_ALIGN(orig_w, 8) * orig_h * bpp);
-			gpu_free_texture_data(tex);
+		void *texture_data = tex->data;
+		if (count <= 0) {
+			texture_data = NULL;
+#ifndef TEXTURES_SPEEDHACK
+			// If the GPU may still read the old data, it cannot be freed yet
+			if (tex->last_frame == OBJ_NOT_USED || vgl_framecount - tex->last_frame > FRAME_PURGE_FREQ)
+#endif
+			{
+				sceGxmTransferFinish();
+				texture_data = vgl_realloc(tex->data, size);
+			}
+			if (!texture_data) {
+				texture_data = gpu_alloc_mapped_for_gpu(size);
+#ifndef SKIP_ERROR_HANDLING
+				if (!texture_data) {
+					SET_GL_ERROR(GL_OUT_OF_MEMORY)
+				}
+#endif
+				vgl_memcpy(texture_data, tex->data, VGL_ALIGN(orig_w, 8) * orig_h * bpp);
+				gpu_free_texture_data(tex);
+			}
 		}
 
 		// Performing a chain downscale process to generate requested mipmaps

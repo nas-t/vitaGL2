@@ -199,6 +199,7 @@ typedef struct texture {
 #ifndef TEXTURES_SPEEDHACK
 	uint32_t last_frame;
 #endif
+	uint32_t target_frame; // Last frame in which the GPU rendered to the texture
 #ifdef HAVE_TEX_CACHE
 	uint32_t upload_frame;
 	uint64_t hash;
@@ -1262,6 +1263,7 @@ void init_display_color_surfaces(GLboolean is_swap); // Creates color surfaces f
 void init_display_depth_stencil_surfaces(void); // Creates depth and stencil surfaces for the display
 void start_shader_patcher(void); // Creates a shader patcher instance
 void scene_reset(void); // Resets drawing scene if required
+void finish_rendering_to(texture *tex); // Waits until everything that was drawn into a texture is there
 GLboolean start_shader_compiler(void); // Starts a shader compiler instance
 
 /* framebuffers.c */

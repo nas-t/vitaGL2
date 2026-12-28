@@ -1047,6 +1047,12 @@ static inline __attribute__((always_inline)) void _glTexSubImage2D(texture *tex,
 			size = orig_h * VGL_ALIGN(orig_w, 8) * bpp;
 		}
 		void *texture_data = gpu_alloc_mapped_for_gpu(tex->mip_count > 1 ? MAX(size, gpu_get_mipchain_size(orig_w, orig_h, bpp)) : size);
+#ifndef SKIP_ERROR_HANDLING
+		if (!texture_data) {
+			SET_GL_ERROR(GL_OUT_OF_MEMORY)
+		}
+#endif
+		finish_rendering_to(tex);
 		vgl_fast_memcpy(texture_data, tex->data, size);
 		gpu_free_texture_data(tex);
 		sceGxmTextureSetData(&tex->gxm_tex, texture_data);
@@ -1806,6 +1812,7 @@ inline __attribute__((always_inline)) void glGenTextures(GLsizei n, GLuint *res)
 
 			// Resetting texture parameters to their default values
 			texture_slots[i].dirty = GL_FALSE;
+			texture_slots[i].target_frame = OBJ_NOT_USED;
 #ifndef TEXTURES_SPEEDHACK
 			texture_slots[i].last_frame = OBJ_NOT_USED;
 #endif

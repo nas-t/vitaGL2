@@ -290,7 +290,7 @@ void glDeleteFramebuffers(GLsizei n, const GLuint *ids) {
 #endif
 	while (n > 0) {
 		framebuffer *fb = (framebuffer *)ids[--n];
-		if (fb) {
+		if (fb && fb->active) {
 			// Check if the framebuffer is currently bound
 			if (fb == active_read_fb) {
 				active_read_fb = NULL;
@@ -309,12 +309,14 @@ void glDeleteFramebuffers(GLsizei n, const GLuint *ids) {
 			}
 			if (fb->target) {
 				mark_rt_as_dirty(fb->target);
+				fb->target = NULL;
 			}
 #ifndef DEPTH_STENCIL_HACK
 			if (fb->depthbuffer_state & DEPTHBUFFER_READY) {
 				mark_depth_stencil_as_dirty(&fb->depthbuffer);
 			}
 #endif
+			fb->depthbuffer_state = DEPTHBUFFER_MISSING;
 		}
 	}
 }
@@ -830,6 +832,10 @@ void glReadPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLenum format
 	if (in_use_framebuffer == active_read_fb) {
 		dirty_framebuffer = GL_TRUE;
 		scene_reset();
+		sceGxmFinish(gxm_context);
+	} else if (active_read_fb) { // Its scene has ended, but the GPU may not have drawn it yet
+		finish_rendering_to(active_read_fb->tex);
+	} else {
 		sceGxmFinish(gxm_context);
 	}
 #endif
