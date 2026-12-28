@@ -144,6 +144,7 @@ test_gxm_state test_gxm;
 struct SceGxmRegisteredProgram { const SceGxmProgram *program; };
 int sceGxmShaderPatcherRegisterProgram(SceGxmShaderPatcher *s, const SceGxmProgram *program, SceGxmShaderPatcherId *id) {
 	if (*(const uint32_t *)program != 0x00505847) return SCE_GXM_ERROR_INVALID_VALUE;
+	if (test_gxm.refuse && !--test_gxm.refuse) return SCE_GXM_ERROR_INVALID_VALUE;
 	SceGxmRegisteredProgram *r = take(sizeof(*r), 16);
 	r->program = program;
 	*id = r;

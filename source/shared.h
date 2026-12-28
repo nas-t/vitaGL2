@@ -812,6 +812,12 @@ typedef struct {
 	void *chain;
 } matrix_uniform;
 
+// Type of a shader parameter as OpenGL names it
+typedef struct {
+	GLenum type; // 0 if not known
+	GLint size;
+} param_type;
+
 // Uniform block struct
 typedef struct {
 	char name[128]; // Instance name
@@ -854,6 +860,7 @@ typedef struct {
 	char *source;
 	matrix_uniform *mat;
 	block_uniform *unif_blk;
+	param_type *types; // One for every parameter of prog if the shader is from a package, else NULL
 #ifdef HAVE_SHARK_LOG
 	char *log;
 #endif

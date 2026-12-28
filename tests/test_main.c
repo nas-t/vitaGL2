@@ -251,6 +251,118 @@ static void program_binary(void) {
 	EQUAL(test_live_blocks, blocks);
 }
 
+static int linked(GLuint p) {
+	GLint x;
+	glGetProgramiv(p, GL_LINK_STATUS, &x);
+	return x;
+}
+
+static void package(void) {
+	start();
+	int blocks = test_live_blocks, programs = test_gxm.registered;
+	GLuint p = glCreateProgram();
+	glBindAttribLocation(p, 5, "sample");
+	/* packages may lie at any address */
+	static char moved[sizeof(names_package) + 1];
+	memcpy(moved + 1, names_package, sizeof(names_package));
+	glProgramBinary(p, GL_PROGRAM_PACKAGE_VGL, moved + 1, sizeof(names_package));
+	ERROR(GL_NO_ERROR);
+	EQUAL(linked(p), GL_TRUE);
+	EQUAL(glGetAttribLocation(p, "sample"), 5);
+	static const struct { const char *name; GLenum type; GLint size; } uniforms[] = {
+		{"mvp", GL_FLOAT_MAT4, 1}, {"turn", GL_FLOAT_MAT3, 1}, {"vgl_FragCoordFlip", GL_FLOAT_VEC2, 1},
+		{"lamps[0].color", GL_FLOAT_VEC3, 1}, {"lamps[0].power", GL_FLOAT, 1}, {"lamps[1].color", GL_FLOAT_VEC3, 1}, {"lamps[1].power", GL_FLOAT, 1},
+		{"small", GL_FLOAT_MAT2, 1}, {"weights", GL_FLOAT, 3}, {"on", GL_BOOL, 1}, {"grid", GL_INT_VEC2, 1},
+		{"texture", GL_SAMPLER_2D, 1}, {"sky", GL_SAMPLER_CUBE, 1}}, attributes[] = {{"place", GL_FLOAT_VEC2, 1}, {"sample", GL_FLOAT_VEC4, 1}};
+	GLint n, size;
+	GLenum type;
+	char name[64];
+	glGetProgramiv(p, GL_ACTIVE_UNIFORMS, &n);
+	EQUAL(n, 13);
+	for (int i = 0; i < n; i++) {
+		glGetActiveUniform(p, i, sizeof(name), NULL, &size, &type, name);
+		CHECK(!strcmp(name, uniforms[i].name));
+		EQUAL(type, uniforms[i].type);
+		EQUAL(size, uniforms[i].size);
+		CHECK(glGetUniformLocation(p, name) != -1);
+	}
+	glGetProgramiv(p, GL_ACTIVE_ATTRIBUTES, &n);
+	EQUAL(n, 2);
+	for (int i = 0; i < n; i++) {
+		glGetActiveAttrib(p, i, sizeof(name), NULL, &size, &type, name);
+		CHECK(!strcmp(name, attributes[i].name));
+		EQUAL(type, attributes[i].type);
+	}
+	/* only as many values as the type has */
+	glUseProgram(p);
+	float in[4] = {1, 2, 3, 4}, out[5] = {0, 0, 0, 0, 9};
+	glUniformMatrix2fv(glGetUniformLocation(p, "small"), 1, GL_FALSE, in);
+	glGetUniformfv(p, glGetUniformLocation(p, "small"), out);
+	CHECK(!memcmp(in, out, sizeof(in)));
+	CHECK(out[4] == 9);
+	glUniform1fv(glGetUniformLocation(p, "weights"), 3, in);
+	out[1] = 9;
+	glGetUniformfv(p, glGetUniformLocation(p, "weights"), out);
+	CHECK(out[0] == 1 && out[1] == 9);
+	ERROR(GL_NO_ERROR);
+	glUseProgram(0);
+	glDeleteProgram(p);
+	EQUAL(test_live_blocks, blocks);
+	EQUAL(test_gxm.registered, programs);
+}
+
+static void refused(GLuint p, const void *data, int size, const char *reason) {
+	char text[256];
+	GLint n;
+	glProgramBinary(p, GL_PROGRAM_PACKAGE_VGL, data, size);
+	ERROR(GL_NO_ERROR);
+	EQUAL(linked(p), GL_FALSE);
+	glGetProgramInfoLog(p, sizeof(text), NULL, text);
+	if (!strstr(text, reason)) {
+		test_print(text);
+	}
+	CHECK(strstr(text, reason));
+	glGetProgramiv(p, GL_INFO_LOG_LENGTH, &n);
+	EQUAL(n, strlen(text) + 1);
+}
+
+static void bad_packages(void) {
+	start();
+	int blocks = test_live_blocks, programs = test_gxm.registered;
+	static unsigned char data[sizeof(names_package)];
+	const int size = sizeof(data);
+	GLuint p = glCreateProgram();
+#define FRESH() memcpy(data, names_package, size)
+	refused(p, basic_vert, sizeof(basic_vert), "no shader package");
+	refused(p, NULL, 0, "no shader package");
+	refused(p, names_package, 3, "no shader package");
+	refused(p, names_package, 50, "cut off");
+	refused(p, names_package, size - 1, "bytes, but");
+	FRESH(), data[4] = 2;
+	refused(p, data, size, "format 2.0, this vitaGL2 reads format 1");
+	/* a changed bit is found wherever it is */
+	for (int i = 16; i < size; i += 97) {
+		FRESH(), data[i] ^= 4;
+		refused(p, data, size, "damaged");
+	}
+	test_gxm.refuse = 1;
+	refused(p, names_package, size, "sceGxm refuses the vertex shader");
+	test_gxm.refuse = 2;
+	refused(p, names_package, size, "sceGxm refuses the fragment shader");
+	test_gxm.refuse = 0;
+	EQUAL(test_gxm.registered, programs);
+	/* a good one repairs the program, and a bad one after it does not take away what is in use */
+	glProgramBinary(p, GL_PROGRAM_PACKAGE_VGL, names_package, size);
+	EQUAL(linked(p), GL_TRUE);
+	refused(p, names_package, 50, "cut off");
+	CHECK(glGetUniformLocation(p, "mvp") != -1);
+	glProgramBinary(p, 0, names_package, size); /* known by its content */
+	EQUAL(linked(p), GL_TRUE);
+	glDeleteProgram(p);
+	EQUAL(test_live_blocks, blocks);
+	EQUAL(test_gxm.registered, programs);
+}
+
 static void detach(void) {
 	start();
 	GLuint v = LOAD_VERTEX(basic_vert), f = LOAD_FRAGMENT(basic_frag), p = link(v, f);
@@ -519,6 +631,6 @@ static void es100_shaders(void) {
 const test_case test_cases[] = {
 	T(init), T(link_basic), T(uniforms_reach_gxm), T(uniform_arrays), T(uniform_block), T(first_error_stays),
 	T(link_without_shaders), T(info_log_is_terminated), T(link_again), T(source_can_be_replaced),
-	T(delete_program_frees_all), T(bad_names), T(program_binary), T(detach), T(link_with_other_shader),
+	T(delete_program_frees_all), T(bad_names), T(program_binary), T(package), T(bad_packages), T(detach), T(link_with_other_shader),
 	T(read_uniforms), T(buffer_names), T(texture_parameters), T(renderbuffer_parameters), T(precision),
 	T(es100_shaders), T(half_float_texture), T(own_mipmap_levels), T(unpack_alignment), {0}};

@@ -9,6 +9,7 @@ extern int test_live_blocks; /* memory blocks from malloc that are in use */
 /* What the library last told sceGxm */
 typedef struct {
 	int registered, draws, indices;
+	int refuse; /* the registration that fails, counted from now */
 	const void *vertex_uniforms, *fragment_uniforms, *vertex_buffer[16], *fragment_buffer[16];
 } test_gxm_state;
 extern test_gxm_state test_gxm;

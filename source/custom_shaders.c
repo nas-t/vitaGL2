@@ -24,6 +24,7 @@
 #define _GNU_SOURCE
 #include <string.h>
 #include "shared.h"
+#include "shader_package.h"
 #include "utils/glsl_utils.h"
 #include "utils/shacccg_paramquery.h"
 #if defined(HAVE_SHADER_CACHE) || defined(HAVE_TEX_CACHE)
@@ -383,7 +384,8 @@ typedef struct {
 	shader *fshader;
 	shader *attached[2]; // Attached vertex and fragment shader, used by the next glLinkProgram
 	const SceGxmProgram *linked[2]; // Programs the uniform tables have been made for
-	const char *log; // Reason why the last glLinkProgram failed
+	const char *log; // Reason why the last glLinkProgram or glProgramBinary failed
+	char *log_text; // Memory for reasons that are not constant
 	uint8_t status;
 	uint8_t max_frag_texunit_idx;
 	uint8_t max_vert_texunit_idx;
@@ -599,6 +601,9 @@ void release_shader(shader *s) {
 			block_uniform *b = (block_uniform *)s->unif_blk->chain;
 			vgl_free(s->unif_blk);
 			s->unif_blk = b;
+		}
+		if (s->types) {
+			vgl_free(s->types);
 		}
 	}
 #ifdef HAVE_SHARK_LOG
@@ -2415,6 +2420,7 @@ GLuint glCreateProgram(void) {
 			progs[i].attached[0] = progs[i].attached[1] = NULL;
 			progs[i].linked[0] = progs[i].linked[1] = NULL;
 			progs[i].log = NULL;
+			progs[i].log_text = NULL;
 			progs[i].vert_uniforms = NULL;
 			progs[i].frag_uniforms = NULL;
 			progs[i].unif_vbuffer = NULL;
@@ -2492,12 +2498,81 @@ void glGetProgramBinary(GLuint prog, GLsizei bufSize, GLsizei *length, GLenum *b
 	}
 }
 
+// Makes a shader object from one half of a package, 0 on errors
+static GLuint load_package_shader(const shader_package *package, int stage, char *error, size_t error_size) {
+	const char *name = stage ? "fragment" : "vertex";
+	const package_stage *info = &package->stages[stage];
+	GLuint handle = glCreateShader(stage ? GL_CG_FRAGMENT_SHADER_EXT : GL_CG_VERTEX_SHADER_EXT);
+	if (!handle) {
+		snprintf(error, error_size, "There is no free shader object left.");
+		return 0;
+	}
+	shader *s = shaders[handle - 1];
+	SceGxmProgram *gxp = (SceGxmProgram *)vglMalloc(info->gxp_size);
+	int res = SCE_GXM_ERROR_OUT_OF_MEMORY;
+	if (gxp) {
+		vgl_fast_memcpy(gxp, package->data + info->gxp, info->gxp_size);
+		res = sceGxmProgramCheck(gxp);
+		if (res >= 0) {
+			res = sceGxmShaderPatcherRegisterProgram(gxm_shader_patcher, gxp, &s->id);
+		}
+	}
+	if (res < 0) {
+		snprintf(error, error_size, "sceGxm refuses the %s shader of the package (0x%08X).", name, res);
+		if (gxp) {
+			vgl_free(gxp);
+		}
+		glDeleteShader(handle);
+		return 0;
+	}
+	s->prog = gxp;
+	s->size = info->gxp_size;
+	s->unif_buf_size = sceGxmProgramGetDefaultUniformBufferSize(gxp);
+	s->types = get_package_types(package, stage, sceGxmProgramGetParameterCount(gxp));
+	return handle;
+}
+
+// If the package is refused, the program keeps what it had, as after a failed glLinkProgram
+static void load_package(GLuint prog, program *p, const void *binary, GLsizei length) {
+	char error[192];
+	shader_package package;
+	GLuint vs = 0, fs = 0;
+	if (open_shader_package(&package, binary, length, error, sizeof(error)) && (vs = load_package_shader(&package, 0, error, sizeof(error)))) {
+		fs = load_package_shader(&package, 1, error, sizeof(error));
+	}
+	if (!fs) {
+		if (vs) {
+			glDeleteShader(vs);
+		}
+		if (!p->log_text) {
+			p->log_text = (char *)vglMalloc(sizeof(error));
+		}
+		if (p->log_text) {
+			strcpy(p->log_text, error);
+		}
+		p->log = p->log_text ? p->log_text : "The shader package cannot be loaded.";
+		vgl_log("%s:%d: %s: %s\n", __FILE__, __LINE__, __func__, p->log);
+		return;
+	}
+	glAttachShader(prog, vs);
+	glAttachShader(prog, fs);
+	glLinkProgram(prog);
+	glDeleteShader(vs);
+	glDeleteShader(fs);
+}
+
 void glProgramBinary(GLuint prog, GLenum binaryFormat, const void *binary, GLsizei length) {
 	THREAD_SAFE()
 
 	// Grabbing passed program
 	GRAB_PROGRAM(p, prog)
-	
+
+	// Data of glGetProgramBinary cannot start like a package
+	if (binaryFormat == GL_PROGRAM_PACKAGE_VGL || is_shader_package(binary, length)) {
+		load_package(prog, p, binary, length);
+		return;
+	}
+
 	// The binary takes the place of everything the program had before
 	if (p->status == PROG_LINKED) {
 		sceGxmFinish(gxm_context);
@@ -2544,6 +2619,10 @@ void glDeleteProgram(GLuint prog) {
 	if (p->glsl_attr_map) {
 		vgl_free(p->glsl_attr_map);
 		p->glsl_attr_map = NULL;
+	}
+	if (p->log_text) {
+		vgl_free(p->log_text);
+		p->log_text = NULL;
 	}
 	unref_shader(p->vshader);
 	unref_shader(p->fshader);
@@ -3190,6 +3269,47 @@ static void set_uniform_data(const uniform *u, uint8_t *dst, int offs, uint32_t 
 	} \
 }
 
+// Type of a parameter as the source of the shader has it, NULL if that is not known
+static const param_type *get_param_type(const shader *s, const SceGxmProgramParameter *param) {
+	if (!s->types) {
+		return NULL;
+	}
+	const param_type *t = &s->types[((const uint32_t *)param - vglProgramGetParameterBase(s->prog)) / 4];
+	return t->type ? t : NULL;
+}
+
+static void get_type_dimensions(GLenum type, int *rows, int *columns) {
+	*rows = *columns = 1;
+	switch (type) {
+	case GL_FLOAT_VEC2:
+	case GL_INT_VEC2:
+	case GL_BOOL_VEC2:
+		*rows = 2;
+		break;
+	case GL_FLOAT_VEC3:
+	case GL_INT_VEC3:
+	case GL_BOOL_VEC3:
+		*rows = 3;
+		break;
+	case GL_FLOAT_VEC4:
+	case GL_INT_VEC4:
+	case GL_BOOL_VEC4:
+		*rows = 4;
+		break;
+	case GL_FLOAT_MAT2:
+		*rows = *columns = 2;
+		break;
+	case GL_FLOAT_MAT3:
+		*rows = *columns = 3;
+		break;
+	case GL_FLOAT_MAT4:
+		*rows = *columns = 4;
+		break;
+	default:
+		break;
+	}
+}
+
 // Returns the number of values, 0 on errors
 static int read_uniform(GLuint prog, GLint location, double *values) {
 	program *p = find_program(prog);
@@ -3217,6 +3337,10 @@ static int read_uniform(GLuint prog, GLint location, double *values) {
 	}
 	int width = type == SCE_GXM_PARAMETER_TYPE_F32 || type == SCE_GXM_PARAMETER_TYPE_S32 || type == SCE_GXM_PARAMETER_TYPE_U32 ? 4 : (type == SCE_GXM_PARAMETER_TYPE_U8 || type == SCE_GXM_PARAMETER_TYPE_S8 ? 1 : 2);
 	int stride = size < 3 ? (type == SCE_GXM_PARAMETER_TYPE_F16 ? 8 : 2 * width) : 4 * width;
+	const param_type *known = get_param_type(owner, u->ptr);
+	if (known) {
+		get_type_dimensions(known->type, &size, &columns);
+	}
 	src += offs * stride;
 	for (int i = 0; i < columns * size; i++) {
 		const uint8_t *v = src + i / size * stride + i % size * width;
@@ -4163,7 +4287,8 @@ void glGetActiveAttrib(GLuint prog, GLuint index, GLsizei bufSize, GLsizei *leng
 
 	// Copying attribute name
 	const char *pname = sceGxmProgramParameterGetName(param);
-	*type = gxm_attr_type_to_gl(sceGxmProgramParameterGetComponentCount(param), sceGxmProgramParameterGetArraySize(param));
+	const param_type *known = get_param_type(p->vshader, param);
+	*type = known ? known->type : gxm_attr_type_to_gl(sceGxmProgramParameterGetComponentCount(param), sceGxmProgramParameterGetArraySize(param));
 	*size = 1;
 	if (bufSize == 0) {
 		if (length) {
@@ -4201,7 +4326,11 @@ void glGetActiveUniform(GLuint prog, GLuint index, GLsizei bufSize, GLsizei *len
 
 	// Detecting uniform type
 	const char *pname = sceGxmProgramParameterGetName(u->ptr);
-	if (sceGxmProgramParameterGetCategory(u->ptr) == SCE_GXM_PARAMETER_CATEGORY_SAMPLER) {
+	const param_type *known = get_param_type(index >= p->vert_uniforms_num ? p->fshader : p->vshader, u->ptr);
+	if (known) {
+		*size = known->size;
+		*type = known->type;
+	} else if (sceGxmProgramParameterGetCategory(u->ptr) == SCE_GXM_PARAMETER_CATEGORY_SAMPLER) {
 		*type = sceGxmProgramParameterIsSamplerCube(u->ptr) ? GL_SAMPLER_CUBE : GL_SAMPLER_2D;
 		*size = 1;
 	} else {

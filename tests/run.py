@@ -30,11 +30,17 @@ def compile_shaders():
             print(f.name)
     # GLSL ES 1.00: both stages must be known, so that the varyings get the same places
     for v in sorted((ROOT / "tests/shaders/es100").glob("*.vert")):
+        if v.stem == "names":  # is a package, see below
+            continue
         f = v.with_suffix(".frag")
         for this, other in ((v, f), (f, v)):
             subprocess.run([compiler, "--es100", "--pair", str(other), str(this), "-o", str(this) + ".gxp"], check=True)
         subprocess.run([compiler, "--check", str(v) + ".gxp", str(f) + ".gxp"], check=True)
         print(v.stem, "(GLSL ES 1.00)")
+    sys.path.insert(0, str(ROOT / "tools"))
+    import vglpack
+    v = ROOT / "tests/shaders/es100/names.vert"
+    vglpack.make(v, v.with_suffix(".frag"), v.with_suffix(".vglp"))
 
 
 def link():
@@ -44,9 +50,9 @@ def link():
     if failed:
         sys.exit(1)
     header = ["/* made by run.py */"]
-    for f in sorted((ROOT / "tests/shaders").rglob("*.gxp")):
+    for f in sorted([*(ROOT / "tests/shaders").rglob("*.gxp"), *(ROOT / "tests/shaders").rglob("*.vglp")]):
         data = f.read_bytes()
-        name = f.name.replace(".gxp", "").replace(".", "_")
+        name = f.name.replace(".gxp", "").replace(".vglp", "_package").replace(".", "_")
         header.append(f"static const unsigned char {name}[] __attribute__((aligned(16))) = {{{','.join(map(str, data))}}};")
     (OUT / "test_shaders.h").write_text("\n".join(header) + "\n")
     env = build.environment(OUT)

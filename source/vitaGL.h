@@ -468,6 +468,10 @@ extern "C" {
 #define GL_INT_VEC2                                     0x8B53
 #define GL_INT_VEC3                                     0x8B54
 #define GL_INT_VEC4                                     0x8B55
+#define GL_BOOL                                         0x8B56
+#define GL_BOOL_VEC2                                    0x8B57
+#define GL_BOOL_VEC3                                    0x8B58
+#define GL_BOOL_VEC4                                    0x8B59
 #define GL_FLOAT_MAT2                                   0x8B5A
 #define GL_FLOAT_MAT3                                   0x8B5B
 #define GL_FLOAT_MAT4                                   0x8B5C
@@ -1133,6 +1137,9 @@ void vglVertexPointer(GLint size, GLenum type, GLsizei stride, GLuint count, con
 
 // Overloads the vertex object with a pre-GPU mapped memory block with a copy-less action for legacy vgl* draw pipeline.
 void vglVertexPointerMapped(GLint size, const GLvoid *pointer);
+
+// Format for glProgramBinary: a package of tools/vglpack.py with both shaders, see docs/shader-package.md
+#define GL_PROGRAM_PACKAGE_VGL 0x504C4756
 
 // VGL_EXT_gxp_shaders extension implementation
 // glBindAttribLocation equivalent for legacy vgl* draw pipeline.
