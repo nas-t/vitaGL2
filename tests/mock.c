@@ -236,11 +236,19 @@ void test_fail(const char *file, int line, const char *what) {
 	sceClibPrintf("FAILED %s:%d: %s\n", file, line, what);
 	test_exit(1);
 }
+int sceClibVsnprintf(char *to, unsigned size, const char *format, va_list args) { return vsnprintf(to, size, format, args); }
+int sceClibSnprintf(char *to, unsigned size, const char *format, ...) {
+	va_list args;
+	va_start(args, format);
+	int r = vsnprintf(to, size, format, args);
+	va_end(args);
+	return r;
+}
 extern void (*__init_array_start[])(void), (*__init_array_end[])(void);
 void test_start(const char *name) {
 	for (void (**f)(void) = __init_array_start; f < __init_array_end; f++) (*f)();
-	static const test_case *const all[] = {test_cases, memory_cases};
-	for (int i = 0; i < 2; i++) {
+	static const test_case *const all[] = {test_cases, memory_cases, diagnostic_cases};
+	for (int i = 0; i < sizeof(all) / sizeof(*all); i++) {
 		for (const test_case *t = all[i]; t->name; t++) {
 			if (!name) {
 				sceClibPrintf("%s\n", t->name);

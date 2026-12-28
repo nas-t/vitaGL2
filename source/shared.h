@@ -445,10 +445,17 @@ extern GLboolean prim_is_non_native; // Flag for when a primitive not supported 
 	}
 #endif
 
+#ifdef HAVE_CALL_LOG
+void log_call_error(GLenum error); // Notes an error for vglPrintCalls
+#else
+#define log_call_error(x)
+#endif
+
 // The first error is kept until glGetError returns it
 #define VGL_RECORD_ERROR(x) \
 	if (vgl_error == GL_NO_ERROR) \
-		vgl_error = x;
+		vgl_error = x; \
+	log_call_error(x);
 
 // Error set funcs
 #define SET_GL_ERROR(x) \

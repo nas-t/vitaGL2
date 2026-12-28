@@ -1,6 +1,6 @@
 # vitaGL2
 
-This repository continues [vitaGL](https://github.com/Rinnegatamante/vitaGL) (starting at commit `0346b5f`, tag `baseline-vitagl-0346b5f`) and stays compatible with it: same library name, same header, same flags. The plan is in [vitaGL2_Entwicklungsplan.md](vitaGL2_Entwicklungsplan.md) (German). What is known to be missing is in [docs/gles2-gaps.md](docs/gles2-gaps.md), how shaders from vita-shaderc are used in [docs/vita-shaderc.md](docs/vita-shaderc.md) and [docs/shader-package.md](docs/shader-package.md). How the source is divided and when memory may be freed is in [docs/architecture.md](docs/architecture.md).
+This repository continues [vitaGL](https://github.com/Rinnegatamante/vitaGL) (starting at commit `0346b5f`, tag `baseline-vitagl-0346b5f`) and stays compatible with it: same library name, same header, same flags. The plan is in [vitaGL2_Entwicklungsplan.md](vitaGL2_Entwicklungsplan.md) (German). What is known to be missing is in [docs/gles2-gaps.md](docs/gles2-gaps.md), how shaders from vita-shaderc are used in [docs/vita-shaderc.md](docs/vita-shaderc.md) and [docs/shader-package.md](docs/shader-package.md). How the source is divided and when memory may be freed is in [docs/architecture.md](docs/architecture.md), how to ask the library what it can do and what it is doing in [docs/diagnostics.md](docs/diagnostics.md).
 
 Without make, for example on Windows, with `VITASDK` set:
 
@@ -9,6 +9,7 @@ Without make, for example on Windows, with `VITASDK` set:
 |`python tools/build.py`| `build/default/libvitaGL.a`|
 |`python tools/build.py --matrix`| Compiles the library once with every flag|
 |`python tests/run.py`| Runs the tests on the PC. They use an emulated CPU and a replacement for sceGxm, so nothing is drawn. Needs Python with unicorn, on Windows inside WSL|
+|`python tests/run.py SAFE_UNIFORMS=1`| The same with more flags|
 |`python tests/layers.py`| Checks that the parts of the library stay apart, see [docs/architecture.md](docs/architecture.md)|
 |`python tools/inventory.py`| Lists the functions, see [docs/api-inventory.md](docs/api-inventory.md)|
 
@@ -32,6 +33,7 @@ In order to build vitaGL use the following command: `make install`.
 | --- | --- |
 |`HAVE_SHARK_LOG=1`|  Enables logging support in runtime shader compiler.|
 |`LOG_ERRORS=1`| Errors will be logged with sceClibPrintf.|
+|`HAVE_CALL_LOG=1`| Records the last calls and their errors for `vglPrintCalls`, see [docs/diagnostics.md](docs/diagnostics.md). Makes every call slower.|
 |`HAVE_PROFILING=1`| Enables lightweighted profiler for CPU time spent in draw calls.|
 |`HAVE_DEBUGGER=1`| Enables lightweighted on screen debugger interface.|
 |`HAVE_DEBUGGER=2`| Enables lightweighted on screen debugger interface with extra information (devkit only).|

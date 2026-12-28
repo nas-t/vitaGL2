@@ -50,6 +50,8 @@ static void say(const char *format, ...) {
 	sceIoClose(f);
 }
 
+static void say_line(const char *line) { say("%s\n", line); }
+
 static void *load(const char *name, int *size) {
 	char path[128];
 	snprintf(path, sizeof(path), "app0:shaders/%s", name);
@@ -1154,6 +1156,10 @@ int main(void) {
 	uniforms = program("uniforms");
 	heavy = program("heavy");
 	say("loaded, GL error 0x%x\n", glGetError());
+#ifdef GL_PROGRAM_PACKAGE_VGL
+	vglPrintCapabilities(say_line);
+	vglPrintState(say_line);
+#endif
 
 #define SCENE(name) run_scene(#name, scene_##name)
 	int only_bench = sceIoGetstat(FOLDER "/bench", &st) >= 0;

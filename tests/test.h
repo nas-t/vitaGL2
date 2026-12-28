@@ -3,7 +3,7 @@
 #include <stdint.h>
 
 typedef struct { const char *name; void (*run)(void); } test_case;
-extern const test_case test_cases[], memory_cases[];
+extern const test_case test_cases[], memory_cases[], diagnostic_cases[];
 extern int test_live_blocks; /* memory blocks from malloc that are in use */
 
 /* What the library last told sceGxm */

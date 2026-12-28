@@ -177,7 +177,8 @@ def run(names):
 
 
 def main():
-    args = sys.argv[1:]
+    args = [a for a in sys.argv[1:] if "=" not in a]
+    FLAGS.extend(a for a in sys.argv[1:] if "=" in a)  # more flags for the library, such as SAFE_UNIFORMS=1
     if args == ["--shaders"]:
         return compile_shaders()
     if args[:1] == ["--run"]:  # the second half, inside WSL

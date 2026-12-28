@@ -1,8 +1,7 @@
 # Layers of the library, and when memory may be freed
 
-vitaGL calls sceGxm from nearly every file. vitaGL2 does not hide all of that at once; it says which file is responsible for
-what, and `python tests/layers.py` fails if a file does something that belongs to another one or gets more direct sceGxm
-calls than `tests/layers.txt` allows. When a number goes down, run it with `--update`.
+vitaGL called sceGxm from nearly every file. In vitaGL2 only the backend does. `python tests/layers.py` fails if a file does something
+that belongs to another one.
 
 | Layer | Files |
 |---|---|
@@ -11,10 +10,19 @@ calls than `tests/layers.txt` allows. When a number goes down, run it with `--up
 | Draws with shader programs | `shader_draw.c` |
 | Life cycle of GPU memory, render targets and shaders | `lifetime.c`, `lifetime.h` |
 | Memory pools | `utils/mem_utils.c`, `utils/gpu_utils.c` |
-| Context, scenes, waiting, display | `gxm.c` |
+| Capabilities, state and call log | `diagnostics.c`, see [diagnostics.md](diagnostics.md) |
+| Backend: every request to the GPU | `backend.h`; what needs several calls: `gxm.c` (context, scenes, waiting, display), `utils/gxm_utils.*`; `splashscreen.c` has a context of its own |
 
-Not separated yet: state changes such as blending, culling and depth in `misc.c`, uploads in `utils/gpu_utils.c`, and `ffp.c`,
-which still contains state, shader generation and drawing. A backend interface that hides sceGxm is the next step of the plan.
+## The backend interface
+
+`backend.h` has one function for each request, sorted by topic: pipeline state, resources for the next draw, draws, creating and
+reading programs, textures and surfaces, transfers, memory, synchronisation, diagnostics. sceGxm is the only backend and is chosen
+when the library is compiled. The functions are inlined, there are no function pointers.
+
+What it does not do yet: types and constants are still those of sceGxm, also in the state of the OpenGL functions, and the functions
+follow sceGxm closely. A second backend would have to translate them, or the state would have to be changed to types of its own first.
+
+Not separated yet: `ffp.c` contains state, shader generation and drawing, `utils/gpu_utils.c` memory and texture uploads.
 
 ## Rules for memory
 
@@ -25,10 +33,10 @@ frame it was used in (`last_frame`).
 2. Before overwriting or freeing it, ask `gpu_may_use(last_frame)`. If the answer is yes, write into new memory and give the
    old one to `mark_as_dirty`. It is freed after `FRAME_PURGE_FREQ` frames, or later with many display buffers.
 3. Render targets go to `mark_rt_as_dirty`, shaders to `retire_program`.
-4. `wait_for_gpu` (sceGxmFinish) waits only for scenes that have **ended**. The open scene has not reached the GPU.
+4. `wait_for_gpu` waits only for scenes that have **ended**. The open scene has not reached the GPU.
 5. Before the CPU reads or changes what was rendered into a texture, call `finish_rendering_to`. It ends the scene if it is
    still open.
-6. Transfers (`sceGxmTransferCopy`, `sceGxmTransferDownscale`) are not part of a scene: `wait_for_transfers`.
+6. Transfers (`backend_transfer_copy`, `backend_transfer_downscale`) are not part of a scene: `wait_for_transfers`.
 7. An object that others point to (a buffer in a vertex array) counts these references. Deleting it takes the name away from
    the application, the memory goes with the last reference.
 

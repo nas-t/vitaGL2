@@ -168,6 +168,10 @@ ifeq ($(HAVE_VERTEX_LAYOUT_CACHE),1)
 CFLAGS += -DHAVE_VERTEX_LAYOUT_CACHE
 endif
 
+ifeq ($(HAVE_CALL_LOG),1)
+CFLAGS += -DHAVE_CALL_LOG -finstrument-functions
+endif
+
 ifeq ($(LOG_ERRORS),2)
 CFLAGS += -DLOG_ERRORS -DFILE_LOG
 endif

@@ -1157,6 +1157,31 @@ void vglVertexAttribPointerMapped(GLuint index, const GLvoid *pointer);
 // Get the compiled shader binary of a given GL shader.
 void vglGetShaderBinary(GLuint index, GLsizei bufSize, GLsizei *length, void *binary);
 
+// What the library can do, see docs/diagnostics.md
+typedef enum {
+	VGL_UNSUPPORTED, // Missing, or without any effect
+	VGL_PARTIAL, // Works within the limits given in the note
+	VGL_EMULATED, // Gives the right result, but needs additional work of CPU or GPU
+	VGL_NATIVE // Done by the GPU
+} vglSupport;
+
+typedef struct {
+	const char *name; // Name of a function, or a few words such as "PVRTC"
+	vglSupport support;
+	const char *note; // Can be NULL
+} vglCapability;
+
+// Returns all capabilities and their number
+const vglCapability *vglGetCapabilities(GLint *count);
+
+// Returns one capability, or NULL if the library does not know the name
+const vglCapability *vglGetCapability(const char *name);
+
+// These print one line per call of the given function, or to the console if it is NULL
+void vglPrintCapabilities(void (*out)(const char *line)); // All capabilities
+void vglPrintState(void (*out)(const char *line)); // State that matters for the next draw, and free memory
+void vglPrintCalls(void (*out)(const char *line)); // The last calls and their errors, only if the library was built with HAVE_CALL_LOG=1
+
 typedef enum {
 	VGL_MEM_VRAM, // CDRAM
 	VGL_MEM_RAM, // USER_RW RAM
