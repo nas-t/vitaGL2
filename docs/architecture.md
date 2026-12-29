@@ -11,7 +11,7 @@ that belongs to another one.
 | Life cycle of GPU memory, render targets and shaders | `lifetime.c`, `lifetime.h` |
 | Memory pools | `utils/mem_utils.c`, `utils/gpu_utils.c` |
 | Capabilities, state and call log | `diagnostics.c`, see [diagnostics.md](diagnostics.md) |
-| Backend: every request to the GPU | `backend.h`; what needs several calls: `gxm.c` (context, scenes, waiting, display), `utils/gxm_utils.*`; `splashscreen.c` has a context of its own |
+| Backend: every request to the GPU | `backend.h`; what needs several calls: `gxm.c` (context, scenes, waiting, display), `utils/gxm_utils.*`; `splashscreen.c` has a context of its own; `constant_blend.c` has a shader patcher of its own, whose programs it changes |
 
 ## The backend interface
 

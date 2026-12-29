@@ -137,7 +137,15 @@ int shark_init(const char *path) { return -1; }
 /* sceGxm */
 int sceGxmVshInitialize(const SceGxmInitializeParams *p) { return 0; }
 int sceGxmCreateContext(const SceGxmContextParams *p, SceGxmContext **c) { *c = p->hostMem; return 0; }
-int sceGxmShaderPatcherCreate(const SceGxmShaderPatcherParams *p, SceGxmShaderPatcher **out) { *out = (SceGxmShaderPatcher *)blocks; return 0; }
+static SceGxmShaderPatcherParams own_memory; /* of the shader patcher that asks the library for it */
+int sceGxmShaderPatcherCreate(const SceGxmShaderPatcherParams *p, SceGxmShaderPatcher **out) {
+	*out = (SceGxmShaderPatcher *)blocks;
+	if (p->fragmentUsseAllocCallback) {
+		own_memory = *p;
+		*out = (SceGxmShaderPatcher *)&own_memory;
+	}
+	return 0;
+}
 volatile unsigned int *sceGxmGetNotificationRegion(void) { static unsigned int region[512]; return region; }
 
 test_gxm_state test_gxm;
@@ -201,6 +209,7 @@ int sceGxmShaderPatcherRegisterProgram(SceGxmShaderPatcher *s, const SceGxmProgr
 	test_gxm.registered++;
 	return 0;
 }
+const SceGxmProgram *sceGxmShaderPatcherGetProgramFromId(SceGxmShaderPatcherId id) { return id->program; }
 int sceGxmShaderPatcherForceUnregisterProgram(SceGxmShaderPatcher *s, SceGxmShaderPatcherId id) { test_gxm.registered--; return 0; }
 int sceGxmShaderPatcherCreateVertexProgram(SceGxmShaderPatcher *s, SceGxmShaderPatcherId id, const SceGxmVertexAttribute *a, unsigned int na, const SceGxmVertexStream *st, unsigned int ns, SceGxmVertexProgram **out) {
 	*out = take(16, 16);
@@ -208,6 +217,25 @@ int sceGxmShaderPatcherCreateVertexProgram(SceGxmShaderPatcher *s, SceGxmShaderP
 }
 int sceGxmShaderPatcherCreateFragmentProgram(SceGxmShaderPatcher *s, SceGxmShaderPatcherId id, SceGxmOutputRegisterFormat f, SceGxmMultisampleMode m, const SceGxmBlendInfo *b, const SceGxmProgram *v, SceGxmFragmentProgram **out) {
 	*out = take(16, 16);
+	*(void **)*out = NULL;
+	if (s == (SceGxmShaderPatcher *)&own_memory) {
+		unsigned int offset;
+		uint64_t *code = own_memory.fragmentUsseAllocCallback(own_memory.userData, 7 * 8, &offset);
+		if (!code) return SCE_GXM_ERROR_OUT_OF_MEMORY;
+		memset(code, 0, 7 * 8);
+		code[4] = f == SCE_GXM_OUTPUT_REGISTER_FORMAT_HALF4 ? 0x10a4478590041000ull : 0x9184f80190000000ull; /* as on the Vita */
+		*(void **)*out = (void *)(test_gxm.code = code);
+		test_gxm.blended++;
+	}
+	return 0;
+}
+int sceGxmShaderPatcherReleaseFragmentProgram(SceGxmShaderPatcher *s, SceGxmFragmentProgram *p) {
+	if (s == (SceGxmShaderPatcher *)&own_memory) {
+		if (!*(void **)p) test_fail("mock.c", 0, "a fragment program is released twice");
+		own_memory.fragmentUsseFreeCallback(own_memory.userData, *(void **)p);
+		*(void **)p = NULL;
+		test_gxm.blended--;
+	}
 	return 0;
 }
 int sceGxmShaderPatcherCreateMaskUpdateFragmentProgram(SceGxmShaderPatcher *s, SceGxmFragmentProgram **out) { *out = take(16, 16); return 0; }
@@ -254,6 +282,7 @@ void test_fail(const char *file, int line, const char *what) {
 	sceClibPrintf("FAILED %s:%d: %s\n", file, line, what);
 	test_exit(1);
 }
+int sceClibMemcmp(const void *a, const void *b, SceSize size) { return memcmp(a, b, size); }
 int sceClibVsnprintf(char *to, unsigned size, const char *format, va_list args) { return vsnprintf(to, size, format, args); }
 int sceClibSnprintf(char *to, unsigned size, const char *format, ...) {
 	va_list args;

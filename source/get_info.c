@@ -329,6 +329,9 @@ void glGetFloatv(GLenum pname, GLfloat *data) {
 	case GL_COLOR_CLEAR_VALUE:
 		__builtin_memcpy(data, &clear_rgba_val.r, 4 * sizeof(float));
 		break;
+	case GL_BLEND_COLOR:
+		__builtin_memcpy(data, &blend_color_value.x, 4 * sizeof(float));
+		break;
 	case GL_CURRENT_COLOR:
 		__builtin_memcpy(data, &current_vtx.clr.r, 4 * sizeof(float));
 		break;

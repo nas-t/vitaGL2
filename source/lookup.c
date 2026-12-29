@@ -46,6 +46,7 @@ static const struct {
 	{"glBindSampler", (void *)glBindSampler},
 	{"glBindTexture", (void *)glBindTexture},
 	{"glBindVertexArray", (void *)glBindVertexArray},
+	{"glBlendColor", (void *)glBlendColor},
 	{"glBlendEquation", (void *)glBlendEquation},
 	{"glBlendEquationSeparate", (void *)glBlendEquationSeparate},
 	{"glBlendFunc", (void *)glBlendFunc},

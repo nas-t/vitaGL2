@@ -10,7 +10,7 @@ Three functions print what the library knows, one line per call of the function 
 
 ## Capabilities
 
-`vglGetCapability("glBlendColor")` returns one entry, `vglGetCapabilities(&count)` all of them. Each has a level and mostly a
+`vglGetCapability("glCompressedTexSubImage2D")` returns one entry, `vglGetCapabilities(&count)` all of them. Each has a level and mostly a
 note:
 
 | Level | Meaning |

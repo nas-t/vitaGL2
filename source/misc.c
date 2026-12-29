@@ -48,6 +48,7 @@ typedef struct {
 	uint8_t blend_color_mask;
 	uint8_t blend_func_rgb;
 	uint8_t blend_func_a;
+	vector4f blend_color;
 	uint8_t blend_sfactor_rgb;
 	uint8_t blend_dfactor_rgb;
 	uint8_t blend_sfactor_a;
@@ -888,6 +889,7 @@ void glPushAttrib(GLbitfield mask) {
 		setup->blend_color_mask = blend_color_mask;
 		setup->blend_func_rgb = blend_func_rgb;
 		setup->blend_func_a = blend_func_a;
+		setup->blend_color = blend_color_value;
 		setup->blend_sfactor_rgb = blend_sfactor_rgb;
 		setup->blend_sfactor_a = blend_sfactor_a;
 		setup->blend_dfactor_rgb = blend_dfactor_rgb;
@@ -1011,6 +1013,7 @@ void glPopAttrib(void) {
 		blend_color_mask = setup->blend_color_mask;
 		blend_func_rgb = setup->blend_func_rgb;
 		blend_func_a = setup->blend_func_a;
+		blend_color_value = setup->blend_color;
 		blend_sfactor_rgb = setup->blend_sfactor_rgb;
 		blend_sfactor_a = setup->blend_sfactor_a;
 		blend_dfactor_rgb = setup->blend_dfactor_rgb;

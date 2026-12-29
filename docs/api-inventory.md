@@ -5,11 +5,10 @@ what is known about that is in `gles2-gaps.md`.
 
 ## OpenGL ES 2.0
 
-141 of 142 functions have code. The others:
+142 of 142 functions have code. The others:
 
 | Function | State | Place |
 |---|---|---|
-| `glBlendColor` | **missing** |  |
 
 ## Other GL functions (239)
 

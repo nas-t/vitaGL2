@@ -11,6 +11,8 @@ typedef struct {
 	int registered, draws, indices;
 	int refuse; /* the registration that fails, counted from now */
 	int render_targets; /* that exist */
+	int blended; /* fragment programs that exist in a shader patcher with memory from the library */
+	const uint64_t *code; /* of the last one */
 	int events; /* number of letters in log */
 	char log[256]; /* Begin and End of scenes, Finish, display queue: Swap and Q for finish, transfers: Copy, Downscale and t for finish */
 	const void *vertex_uniforms, *fragment_uniforms, *vertex_stream[16], *vertex_buffer[16], *fragment_buffer[16];

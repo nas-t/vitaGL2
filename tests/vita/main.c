@@ -8,6 +8,7 @@
 #include <malloc.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include <psp2/io/fcntl.h>
@@ -29,7 +30,7 @@ __attribute__((used)) static const char padding[PADDING + 1] = "";  // See build
 typedef struct { float x, y, z, w; float c[4]; } vertex;
 typedef struct { GLuint id; GLint mvp, image, tint; } prog;
 
-static prog color, tex, cube, uniforms, heavy;
+static prog color, tex, cube, uniforms, heavy, discarding;
 static const float identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
 static uint8_t pixels[WIDTH * HEIGHT * 4];
 static int cell, checks, wrong;
@@ -1147,6 +1148,175 @@ static void scene_multisample(void) {
 	glDisable(GL_SAMPLE_COVERAGE);
 	next_cell(), full(1, 0, 0, 1), expect("coverage switched off", 255, 0, 0, 2);
 }
+
+/* Blending with glBlendColor, compared with the formulas of OpenGL */
+typedef struct {
+	GLenum eq[2], src[2], dst[2];
+	int mask;
+	float s[4], d[4], c[4], want[4];
+} blending;
+
+static float blend_factor(GLenum f, const blending *b, int i) {
+	switch (f) {
+	case GL_ONE: return 1;
+	case GL_SRC_COLOR: return b->s[i];
+	case GL_ONE_MINUS_SRC_COLOR: return 1 - b->s[i];
+	case GL_SRC_ALPHA: return b->s[3];
+	case GL_ONE_MINUS_SRC_ALPHA: return 1 - b->s[3];
+	case GL_DST_COLOR: return b->d[i];
+	case GL_ONE_MINUS_DST_COLOR: return 1 - b->d[i];
+	case GL_DST_ALPHA: return b->d[3];
+	case GL_ONE_MINUS_DST_ALPHA: return 1 - b->d[3];
+	case GL_SRC_ALPHA_SATURATE: return i == 3 ? 1 : fminf(b->s[3], 1 - b->d[3]);
+	case GL_CONSTANT_COLOR: return b->c[i];
+	case GL_ONE_MINUS_CONSTANT_COLOR: return 1 - b->c[i];
+	case GL_CONSTANT_ALPHA: return b->c[3];
+	case GL_ONE_MINUS_CONSTANT_ALPHA: return 1 - b->c[3];
+	default: return 0;
+	}
+}
+
+static void draw_blending(blending *b) {
+	static const GLenum factors[] = {GL_CONSTANT_COLOR, GL_ONE_MINUS_CONSTANT_COLOR, GL_CONSTANT_ALPHA, GL_ONE_MINUS_CONSTANT_ALPHA, GL_ZERO, GL_ONE,
+		GL_SRC_COLOR, GL_ONE_MINUS_SRC_COLOR, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_DST_COLOR, GL_ONE_MINUS_DST_COLOR, GL_DST_ALPHA, GL_ONE_MINUS_DST_ALPHA, GL_SRC_ALPHA_SATURATE};
+	static const GLenum equations[] = {GL_FUNC_ADD, GL_FUNC_ADD, GL_FUNC_SUBTRACT, GL_FUNC_REVERSE_SUBTRACT, GL_MIN, GL_MAX};
+	for (int i = 0; i < 2; i++) {
+		b->eq[i] = equations[chance(i ? 6 : 4)];
+		b->src[i] = factors[chance(i ? 15 : 4)]; // The color always needs the constant
+		b->dst[i] = factors[chance(14)];
+	}
+	b->mask = chance(3) ? 15 : chance(16);
+	for (int i = 0; i < 4; i++) b->s[i] = chance(256) / 255.0f, b->d[i] = chance(256) / 255.0f, b->c[i] = chance(256) / 255.0f;
+	full(b->d[0], b->d[1], b->d[2], b->d[3]);
+	glEnable(GL_BLEND);
+	glBlendColor(b->c[0], b->c[1], b->c[2], b->c[3]);
+	glBlendEquationSeparate(b->eq[0], b->eq[1]);
+	glBlendFuncSeparate(b->src[0], b->dst[0], b->src[1], b->dst[1]);
+	glColorMask(b->mask & 1, b->mask >> 1 & 1, b->mask >> 2 & 1, b->mask >> 3 & 1);
+	full(b->s[0], b->s[1], b->s[2], b->s[3]);
+	glColorMask(1, 1, 1, 1);
+	glDisable(GL_BLEND);
+	for (int i = 0; i < 4; i++) {
+		float s = b->s[i] * blend_factor(b->src[i == 3], b, i), d = b->d[i] * blend_factor(b->dst[i == 3], b, i);
+		GLenum eq = b->eq[i == 3];
+		b->want[i] = eq == GL_FUNC_ADD ? s + d : eq == GL_FUNC_SUBTRACT ? s - d : eq == GL_FUNC_REVERSE_SUBTRACT ? d - s : eq == GL_MIN ? fminf(b->s[i], b->d[i]) : fmaxf(b->s[i], b->d[i]);
+		if (!(b->mask >> i & 1)) b->want[i] = b->d[i];
+	}
+}
+
+static void check_blending(const char *name, int n, const blending *b, const uint8_t *p, int alpha) {
+	int bad = 0;
+	checks++;
+	for (int i = alpha ? 3 : 0; i < (alpha ? 4 : 3); i++) bad |= abs(p[alpha ? 0 : i] - (int)(fminf(fmaxf(b->want[i], 0), 1) * 255 + 0.5f)) > 2;
+	if (!bad) return;
+	wrong++;
+	say("WRONG constant %s %d: %d %d %d, not %d %d %d %d; equation %x %x source %x %x destination %x %x mask %d\n", name, n, p[0], p[1], p[2],
+		(int)(b->want[0] * 255), (int)(b->want[1] * 255), (int)(b->want[2] * 255), (int)(b->want[3] * 255), b->eq[0], b->eq[1], b->src[0], b->src[1], b->dst[0], b->dst[1], b->mask);
+}
+
+static void scene_constant(void) {
+	static blending b[64];
+	seed = 7;
+	for (int i = 0; i < 24; i++) {
+		next_cell();
+		draw_blending(&b[i]);
+	}
+	glReadPixels(0, 0, WIDTH, HEIGHT, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+	for (int i = 0; i < 24; i++) check_blending("display", i, &b[i], pixels + ((i / COLUMNS * CELL_H + CELL_H / 2) * WIDTH + i % COLUMNS * CELL_W + CELL_W / 2) * 4, 0);
+
+	// 64 states in a framebuffer, its color and its alpha are shown in one cell each
+	for (int k = 0; k < 2; k++) {
+		GLuint image, f = target(&image, 32, k ? GL_HALF_FLOAT_OES : GL_UNSIGNED_BYTE);
+		glUseProgram(color.id);
+		for (int i = 0; i < 64; i++) {
+			glViewport(i % 8 * 4, i / 8 * 4, 4, 4);
+			draw_blending(&b[i]);
+		}
+		glBindFramebuffer(GL_FRAMEBUFFER, 0);
+		use_tex();
+		for (int alpha = 0; alpha < 2; alpha++) {
+			next_cell();
+			int x0 = cell % COLUMNS * CELL_W + 2, y0 = cell / COLUMNS * CELL_H + 1;
+			glViewport(x0, y0, 32, 32);
+			if (alpha) { // White times alpha
+				glUseProgram(color.id);
+				full(1, 1, 1, 1);
+				use_tex();
+				glEnable(GL_BLEND);
+				glBlendEquation(GL_FUNC_ADD);
+				glBlendFunc(GL_ZERO, GL_SRC_ALPHA);
+			}
+			textured(0, 0, 1, 1);
+			glDisable(GL_BLEND);
+			glReadPixels(0, 0, WIDTH, HEIGHT, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+			for (int i = 0; i < 64; i++) check_blending(k ? alpha ? "half float alpha" : "half float" : alpha ? "framebuffer alpha" : "framebuffer", i, &b[i], pixels + ((y0 + i / 8 * 4 + 1) * WIDTH + x0 + i % 8 * 4 + 1) * 4, alpha);
+		}
+		glUseProgram(color.id);
+		glDeleteFramebuffers(1, &f);
+		glDeleteTextures(1, &image);
+	}
+
+	// Each sample of an edge is blended on its own
+	const int half = samples ? 128 : 255;
+	glBlendEquation(GL_FUNC_ADD);
+	glBlendColor(0, 0.5f, 0, 0.25f);
+	next_cell();
+	half_pixel(CELL_W - 4, CELL_H - 4, 0, 1, 0, 0, 1);
+	glEnable(GL_BLEND);
+	glBlendFunc(GL_CONSTANT_COLOR, GL_ONE);
+	full(1, 1, 1, 1);
+	expect("over an edge", half, 128, 0, 3);
+	glDisable(GL_BLEND);
+	next_cell();
+	full(0, 0, 1, 1);
+	glEnable(GL_BLEND);
+	glBlendFunc(GL_CONSTANT_ALPHA, GL_ONE_MINUS_CONSTANT_ALPHA);
+	half_pixel(CELL_W - 4, CELL_H - 4, 0, 1, 0, 0, 1);
+	expect("an edge", half / 4, 0, 255 - half / 4, 3);
+	// Other shaders
+	static const uint8_t white[4] = {255, 255, 255, 255};
+	GLuint t = texture(GL_NEAREST, GL_CLAMP_TO_EDGE);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, white);
+	use_tex();
+	next_cell(), textured(0, 0, 1, 1), expect("texture", 64, 64, 64, 2);
+	glDeleteTextures(1, &t);
+	glDisable(GL_BLEND);
+	glUseProgram(color.id);
+	next_cell(), full(0, 1, 0, 1);
+	glUseProgram(discarding.id);
+	glEnable(GL_BLEND);
+	full(1, 0, 0, 1);
+	expect("discarded", 0, 255, 0, 2);
+	next_cell(), full(1, 0, 0, 0.5f), expect("not discarded", 64, 0, 0, 2);
+	glUseProgram(heavy.id); // Uses many registers
+	glBlendColor(0, 0, 0, 1);
+	next_cell(), full(0.3f, 0.6f, 0.2f, 0.9f), expect("long shader", 0, 0, 0, 2);
+	glDisable(GL_BLEND);
+	next_cell(), full(0.3f, 0.6f, 0.2f, 0.9f);
+	uint8_t p[4];
+	glReadPixels(cell % COLUMNS * CELL_W + CELL_W / 2, cell / COLUMNS * CELL_H + CELL_H / 2, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, p);
+	expected[expected_num - 1].r = p[0], expected[expected_num - 1].g = p[1], expected[expected_num - 1].b = p[2];
+	glUseProgram(color.id);
+	glBlendFunc(GL_ONE, GL_ZERO);
+}
+
+static void stress_constant(int n) { // A color for every draw that was never there
+	if (n < 0) return;
+	GLuint p = n % 20 ? 0 : link_program("color");
+	if (p) {
+		glUseProgram(p);
+		glUniformMatrix4fv(glGetUniformLocation(p, "mvp"), 1, GL_FALSE, identity);
+	} else {
+		glUseProgram(color.id);
+	}
+	glEnable(GL_BLEND);
+	glBlendFunc(GL_CONSTANT_COLOR, GL_ZERO);
+	glBlendColor(chance(100000) / 1e5f, 1, chance(100000) / 1e5f, 1);
+	full(0, 1, 0, 1);
+	glDisable(GL_BLEND);
+	glUseProgram(color.id);
+	if (p) glDeleteProgram(p);
+}
 #endif
 
 static void run_scene(const char *name, void (*scene)(void)) {
@@ -1404,6 +1574,26 @@ static void bench_copy(void) {
 	for (int i = 0; i < 8; i++) sceClibMemcpy(to, bench_data, sizeof(bench_data));
 }
 
+#ifdef GL_PROGRAM_PACKAGE_VGL
+static void bench_constant_same(void) { // One color
+	glEnable(GL_BLEND);
+	glBlendFunc(GL_CONSTANT_ALPHA, GL_ONE_MINUS_CONSTANT_ALPHA);
+	glBlendColor(0, 0, 0, 0.5f);
+	for (int i = 0; i < 30; i++) full(1, 0, 0, 0.1f);
+	glDisable(GL_BLEND);
+}
+
+static void bench_constant_new(void) { // 100 new colors
+	glEnable(GL_BLEND);
+	glBlendFunc(GL_CONSTANT_ALPHA, GL_ONE_MINUS_CONSTANT_ALPHA);
+	for (int i = 0; i < 100; i++) {
+		glBlendColor(0, 0, 0, chance(1000000) / 1e6f);
+		rect(0, 0, 0.1f, 0.1f, 0, 1, 0, 0, 1);
+	}
+	glDisable(GL_BLEND);
+}
+#endif
+
 static int by_size(const void *a, const void *b) { return *(const int *)a - *(const int *)b; }
 
 static void run_bench(const char *name, void (*frame)(void)) {
@@ -1468,6 +1658,7 @@ int main(void) {
 	cube = program("cube");
 	uniforms = program("uniforms");
 	heavy = program("heavy");
+	discarding = program("discard");
 	say("loaded, GL error 0x%x\n", glGetError());
 #ifdef GL_PROGRAM_PACKAGE_VGL
 	vglPrintCapabilities(say_line);
@@ -1499,6 +1690,7 @@ int main(void) {
 	SCENE(lifetime);
 	SCENE(direct);
 	SCENE(multisample);
+	SCENE(constant);
 #endif
 
 speed:
@@ -1514,6 +1706,10 @@ speed:
 	BENCH(buffer_updates);
 	BENCH(texture_uploads);
 	BENCH(copy);
+#ifdef GL_PROGRAM_PACKAGE_VGL
+	BENCH(constant_same);
+	BENCH(constant_new);
+#endif
 
 	if (only_bench) goto end;
 	run_stress("buffers", stress_buffers, 2000, 20);
@@ -1522,6 +1718,7 @@ speed:
 	run_stress("programs", stress_programs, 200, 4);
 
 #ifdef GL_PROGRAM_PACKAGE_VGL
+	run_stress("constant", stress_constant, 2000, 20);
 	check_display_buffer();
 #endif
 end:

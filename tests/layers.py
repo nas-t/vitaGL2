@@ -10,7 +10,7 @@ from pathlib import Path
 SOURCE = Path(__file__).resolve().parent.parent / "source"
 
 # The backend: only these files may call sceGxm
-BACKEND = {"backend.h", "gxm.c", "gxm_utils.c", "gxm_utils.h", "splashscreen.c"}
+BACKEND = {"backend.h", "gxm.c", "gxm_utils.c", "gxm_utils.h", "splashscreen.c", "constant_blend.c"}
 
 # What only some files may touch: the pattern, these files, and what the others use instead
 RULES = [

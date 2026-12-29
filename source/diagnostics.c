@@ -58,7 +58,7 @@ static const vglCapability capabilities[] = {
 	{"glMapBufferRange", YES, "Copies the buffer if the GPU still reads it"},
 	// Fragments
 	{"glBlendEquationSeparate", YES, "A new combination of blending, shader and target makes the driver patch the shader once"},
-	{"glBlendColor", NO, "sceGxm has no constant blend factor"},
+	{"glBlendColor", EMULATED, "A new color makes the shaders be patched once more"},
 	{"glScissor", EMULATED, "Tiles are clipped by the GPU, the rest with an invisible draw for every change"},
 	{"glStencilFuncSeparate", YES, NULL},
 	{"glSampleCoverage", EMULATED, "An invisible draw for every change. Counts only with multisampling, as in OpenGL"},

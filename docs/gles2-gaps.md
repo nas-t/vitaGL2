@@ -5,12 +5,11 @@ State after the first step of vitaGL2. Everything here was found by reading the 
 
 ## Missing functions
 
-| Function | Why |
-|---|---|
-| `glBlendColor` | sceGxm has no constant blend factor. It would have to become part of the fragment shader. |
+None. What works differently from the specification is listed below.
 
 ## Added compared with vitaGL `0346b5f`
 
+`glBlendColor` with `GL_CONSTANT_COLOR`, `GL_CONSTANT_ALPHA` and the "one minus" factors,
 `glCompressedTexSubImage2D` (and `glCompressedTextureSubImage2D`), `glDetachShader`, `glSampleCoverage`, `glGetRenderbufferParameteriv`, `glGetShaderPrecisionFormat`, `glGetTexParameterfv`,
 `glGetTexParameteriv`, `glGetUniformfv`, `glGetUniformiv`, `glIsBuffer`, `glTexParameterfv`, `glValidateProgram`
 
@@ -73,6 +72,10 @@ State after the first step of vitaGL2. Everything here was found by reading the 
 * `GL_PACK_ALIGNMENT` does not exist: `glReadPixels` always writes rows without padding.
 * `glSampleCoverage` changes the mask in the depth buffer with an invisible draw over the whole width, after every change of
   value, scissor region or framebuffer and after every `glClear`. It counts only with multisampling, as OpenGL says.
+* Every new color of `glBlendColor` costs about 0.14 ms of CPU time for each shader that is drawn with it, because sceGxm does not
+  know such a factor and the color becomes part of the program (`source/constant_blend.c`). The last 32 combinations of color and
+  blending stay ready. Many hundred new colors in every frame are too many: when 2 MB of programs are in use, the
+  factor counts as one.
 * `GL_SAMPLE_ALPHA_TO_COVERAGE` does not exist (`GL_INVALID_ENUM`).
 * `glValidateProgram` only repeats the result of the link.
 * Fixed function drawing makes its Cg shaders at run time and therefore needs `libshacccg.suprx`.

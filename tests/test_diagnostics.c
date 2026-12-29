@@ -29,7 +29,7 @@ static void capabilities(void) {
 	CHECK(!vglGetCapability("glNothing"));
 	vglPrintCapabilities(keep);
 	EQUAL(lines, n + 2);
-	CHECK(strstr(text, "unsupported glBlendColor"));
+	CHECK(strstr(text, "unsupported GL_SAMPLE_ALPHA_TO_COVERAGE"));
 	ERROR(GL_NO_ERROR);
 }
 

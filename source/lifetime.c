@@ -169,6 +169,7 @@ typedef struct retired_program {
 static retired_program *retired_first = NULL, *retired_last = NULL;
 
 static void free_program(SceGxmShaderPatcherId id, const SceGxmProgram *prog) {
+	forget_constant_blend_programs(id, prog);
 	vglVertexProgramCacheInvalidate(id);
 	vgl_free((void *)prog);
 }

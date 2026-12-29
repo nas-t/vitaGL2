@@ -501,7 +501,7 @@ static inline __attribute__((always_inline)) void patch_fragment_program(SceGxmS
 
 #define recalculate_normal_matrix() matrix4x4_normal_matrix(normal_matrix, modelview_matrix)
 
-#define rebuild_frag_shader(x, y, z, w) patch_fragment_program(x, w, VGL_ACTIVE_MSAA_MODE, active_blend_info(), z, y) // Creates a new patched fragment program with proper blend settings
+#define rebuild_frag_shader(x, y, z, w) patch_blended_fragment_program(x, w, VGL_ACTIVE_MSAA_MODE, z, y) // Creates a new patched fragment program with proper blend settings
 
 
 // Struct used for immediate mode vertices
@@ -918,10 +918,35 @@ extern unsigned int gxm_back_buffer_index; // Display back buffer id
 extern unsigned int gxm_front_buffer_index; // Display front buffer id
 extern GLboolean use_extra_mem;
 extern blend_config blend_info;
+
+/* constant_blend.c */
+// Factors that sceGxm does not have
+#define BLEND_FACTOR_CONSTANT_COLOR ((SceGxmBlendFactor)12)
+#define BLEND_FACTOR_ONE_MINUS_CONSTANT_COLOR ((SceGxmBlendFactor)13)
+#define BLEND_FACTOR_CONSTANT_ALPHA ((SceGxmBlendFactor)14)
+#define BLEND_FACTOR_ONE_MINUS_CONSTANT_ALPHA ((SceGxmBlendFactor)15)
+#define CONSTANT_BLEND_MARK 0xFF00 // Both functions in blend_info are 15, which sceGxm never uses: the rest is a number for the state
+extern vector4f blend_color_value; // Current color of glBlendColor
+GLboolean blend_needs_constant(void); // Does the current blending need glBlendColor?
+uint32_t enter_constant_blend(void); // Returns the value for blend_info, or 0 without memory
+void leave_constant_blend(void); // Blending does not need glBlendColor anymore
+GLboolean create_constant_blend_program(SceGxmShaderPatcherId id, SceGxmOutputRegisterFormat format, SceGxmMultisampleMode msaa, const SceGxmProgram *vertex, SceGxmFragmentProgram **program);
+void forget_constant_blend_programs(SceGxmShaderPatcherId id, const SceGxmProgram *prog); // Frees what was made from a shader
+void get_plain_blend_info(SceGxmBlendInfo *info); // Current blending with "one" for these factors
+
 // Without blend info the program is opaque, so that the GPU can leave out what lies behind
 static inline const SceGxmBlendInfo *active_blend_info(void) {
 	const SceGxmBlendInfo *info = &blend_info.info;
 	return info->colorMask == SCE_GXM_COLOR_MASK_ALL && info->colorFunc == SCE_GXM_BLEND_FUNC_NONE && info->alphaFunc == SCE_GXM_BLEND_FUNC_NONE ? NULL : info;
+}
+static inline void patch_blended_fragment_program(SceGxmShaderPatcherId id, SceGxmOutputRegisterFormat fmt, SceGxmMultisampleMode msaa_mode, const SceGxmProgram *vertex_link, SceGxmFragmentProgram **prog) {
+	if ((blend_info.raw & CONSTANT_BLEND_MARK) != CONSTANT_BLEND_MARK) {
+		patch_fragment_program(id, fmt, msaa_mode, active_blend_info(), vertex_link, prog);
+	} else if (!create_constant_blend_program(id, fmt, msaa_mode, vertex_link, prog)) {
+		SceGxmBlendInfo info;
+		get_plain_blend_info(&info);
+		patch_fragment_program(id, fmt, msaa_mode, &info, vertex_link, prog);
+	}
 }
 extern SceGxmVertexAttribute vertex_attrib_config[VERTEX_ATTRIBS_NUM];
 extern GLboolean is_rendering_display; // Flag for when we're rendering without a framebuffer object

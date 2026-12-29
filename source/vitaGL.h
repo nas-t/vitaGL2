@@ -280,6 +280,11 @@ extern "C" {
 #define GL_LIGHT6                                       0x4006
 #define GL_LIGHT7                                       0x4007
 #define GL_ABGR_EXT                                     0x8000
+#define GL_CONSTANT_COLOR                               0x8001
+#define GL_ONE_MINUS_CONSTANT_COLOR                     0x8002
+#define GL_CONSTANT_ALPHA                               0x8003
+#define GL_ONE_MINUS_CONSTANT_ALPHA                     0x8004
+#define GL_BLEND_COLOR                                  0x8005
 #define GL_FUNC_ADD                                     0x8006
 #define GL_MIN                                          0x8007
 #define GL_MAX                                          0x8008
@@ -717,6 +722,7 @@ void glBindRenderbuffer(GLenum target, GLuint renderbuffer);
 void glBindSampler(GLuint unit, GLuint smp);
 void glBindTexture(GLenum target, GLuint texture);
 void glBindVertexArray(GLuint array);
+void glBlendColor(GLclampf red, GLclampf green, GLclampf blue, GLclampf alpha);
 void glBlendEquation(GLenum mode);
 void glBlendEquationSeparate(GLenum modeRGB, GLenum modeAlpha);
 void glBlendFunc(GLenum sfactor, GLenum dfactor);

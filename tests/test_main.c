@@ -666,10 +666,86 @@ static void sample_coverage(void) {
 	ERROR(GL_NO_ERROR);
 }
 
+/* The instruction that blends jumps to instructions of our own. What these calculate is tested on the Vita */
+static void constant_blend(void) {
+	start();
+	GLuint v = LOAD_VERTEX(basic_vert), f = LOAD_FRAGMENT(basic_frag), p = link(v, f);
+	glUseProgram(p);
+	static const float quad[4 * 6];
+	for (int i = 0; i < 2; i++) {
+		glEnableVertexAttribArray(i);
+		glVertexAttribPointer(i, 2, GL_FLOAT, GL_FALSE, 24, quad);
+	}
+	glBlendColor(0.25f, 0.5f, 2, -1);
+	GLfloat c[4];
+	glGetFloatv(GL_BLEND_COLOR, c);
+	CHECK(c[0] == 0.25f && c[1] == 0.5f && c[2] == 1 && c[3] == 0);
+	glBlendFunc(GL_CONSTANT_COLOR, GL_ONE_MINUS_CONSTANT_ALPHA);
+	GLint n;
+	glGetIntegerv(GL_BLEND_SRC_RGB, &n);
+	EQUAL(n, GL_CONSTANT_COLOR);
+	glGetIntegerv(GL_BLEND_DST_ALPHA, &n);
+	EQUAL(n, GL_ONE_MINUS_CONSTANT_ALPHA);
+	glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+	EQUAL(test_gxm.blended, 0); /* not enabled */
+	glEnable(GL_BLEND);
+	glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+	EQUAL(test_gxm.blended, 1);
+	const uint64_t *code = test_gxm.code;
+	CHECK(code[4] == (0xF800004000000000ull | (8 - 4))); /* behind the program, which ends at a multiple of 16 bytes */
+	int end = 8;
+	while (code[end] != 0xF884014000000000ull) {
+		CHECK(code[end] >> 55 & 1);
+		CHECK(++end < 8 + 48);
+	}
+	CHECK(end > 12);
+
+	/* Only what matters needs another program */
+	glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+	glDisable(GL_BLEND);
+	glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+	glEnable(GL_BLEND);
+	glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+	EQUAL(test_gxm.blended, 1);
+	glBlendFunc(GL_CONSTANT_ALPHA, GL_ONE);
+	glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+	glBlendColor(1, 1, 1, 0);
+	glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+	EQUAL(test_gxm.blended, 2);
+	glBlendColor(1, 1, 1, 1);
+	glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+	EQUAL(test_gxm.blended, 3);
+	glBlendEquation(GL_MAX); /* does not use the factors */
+	glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+	EQUAL(test_gxm.blended, 3);
+	glBlendEquation(GL_FUNC_ADD);
+
+	/* Always new colors do not fill the memory */
+	for (int i = 0; i < 1000; i++) {
+		glBlendColor(0, 0, 0, i / 1000.0f);
+		glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+		CHECK((test_gxm.code[4] >> 32) == 0xF8000040);
+		vglSwapBuffers(GL_FALSE);
+		CHECK(test_gxm.blended < 50);
+	}
+	CHECK(test_gxm.blended > 10);
+	ERROR(GL_NO_ERROR);
+
+	/* They go together with the shader */
+	glUseProgram(0);
+	glDeleteProgram(p);
+	glDeleteShader(v);
+	glDeleteShader(f);
+	for (int i = 0; i < 10; i++) vglSwapBuffers(GL_FALSE);
+	EQUAL(test_gxm.blended, 0);
+	glBlendFunc(GL_CONSTANT_ALPHA, 0x8006);
+	ERROR(GL_INVALID_ENUM);
+}
+
 #define T(x) {#x, x}
 const test_case test_cases[] = {
 	T(init), T(link_basic), T(uniforms_reach_gxm), T(uniform_arrays), T(uniform_block), T(first_error_stays),
 	T(link_without_shaders), T(info_log_is_terminated), T(link_again), T(source_can_be_replaced),
 	T(delete_program_frees_all), T(bad_names), T(program_binary), T(package), T(bad_packages), T(detach), T(link_with_other_shader),
 	T(read_uniforms), T(buffer_names), T(texture_parameters), T(renderbuffer_parameters), T(precision),
-	T(es100_shaders), T(half_float_texture), T(own_mipmap_levels), T(unpack_alignment), T(sample_coverage), {0}};
+	T(es100_shaders), T(half_float_texture), T(own_mipmap_levels), T(unpack_alignment), T(sample_coverage), T(constant_blend), {0}};

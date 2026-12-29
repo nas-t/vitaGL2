@@ -55,7 +55,7 @@ GLenum gxm_blend_eq_to_gl(SceGxmBlendFunc factor) {
 }
 
 GLenum gxm_blend_to_gl(SceGxmBlendFactor factor) {
-	switch (factor) {
+	switch ((int)factor) {
 	case SCE_GXM_BLEND_FACTOR_ZERO:
 		return GL_ZERO;
 	case SCE_GXM_BLEND_FACTOR_ONE:
@@ -78,6 +78,14 @@ GLenum gxm_blend_to_gl(SceGxmBlendFactor factor) {
 		return GL_ONE_MINUS_DST_ALPHA;
 	case SCE_GXM_BLEND_FACTOR_SRC_ALPHA_SATURATE:
 		return GL_SRC_ALPHA_SATURATE;
+	case BLEND_FACTOR_CONSTANT_COLOR:
+		return GL_CONSTANT_COLOR;
+	case BLEND_FACTOR_ONE_MINUS_CONSTANT_COLOR:
+		return GL_ONE_MINUS_CONSTANT_COLOR;
+	case BLEND_FACTOR_CONSTANT_ALPHA:
+		return GL_CONSTANT_ALPHA;
+	case BLEND_FACTOR_ONE_MINUS_CONSTANT_ALPHA:
+		return GL_ONE_MINUS_CONSTANT_ALPHA;
 	default:
 		break;
 	}
@@ -85,17 +93,34 @@ GLenum gxm_blend_to_gl(SceGxmBlendFactor factor) {
 	return 0;
 }
 
+// sceGxm does not know the constant factors. Where they do not matter they become "one"
+static inline SceGxmBlendFactor plain_factor(SceGxmBlendFactor factor) {
+	return factor >= BLEND_FACTOR_CONSTANT_COLOR ? SCE_GXM_BLEND_FACTOR_ONE : factor;
+}
+
+void get_plain_blend_info(SceGxmBlendInfo *info) {
+	info->colorMask = blend_color_mask;
+	info->colorFunc = blend_func_rgb;
+	info->alphaFunc = blend_func_a;
+	info->colorSrc = plain_factor(blend_sfactor_rgb);
+	info->colorDst = plain_factor(blend_dfactor_rgb);
+	info->alphaSrc = plain_factor(blend_sfactor_a);
+	info->alphaDst = plain_factor(blend_dfactor_a);
+}
+
 void change_blend_factor() {
-	blend_info.info.colorMask = blend_color_mask;
-	blend_info.info.colorFunc = blend_func_rgb;
-	blend_info.info.alphaFunc = blend_func_a;
-	blend_info.info.colorSrc = blend_sfactor_rgb;
-	blend_info.info.colorDst = blend_dfactor_rgb;
-	blend_info.info.alphaSrc = blend_sfactor_a;
-	blend_info.info.alphaDst = blend_dfactor_a;
+	if (blend_needs_constant()) {
+		blend_info.raw = enter_constant_blend();
+		if (blend_info.raw) {
+			return;
+		}
+	}
+	leave_constant_blend();
+	get_plain_blend_info(&blend_info.info);
 }
 
 void change_blend_mask() {
+	leave_constant_blend();
 	blend_info.info.colorMask = blend_color_mask;
 	blend_info.info.colorFunc = SCE_GXM_BLEND_FUNC_NONE;
 	blend_info.info.alphaFunc = SCE_GXM_BLEND_FUNC_NONE;
@@ -110,6 +135,24 @@ void change_blend_mask() {
  * - IMPLEMENTATION STARTS HERE -
  * ------------------------------
  */
+
+void glBlendColor(GLclampf red, GLclampf green, GLclampf blue, GLclampf alpha) {
+	THREAD_SAFE()
+
+#ifdef HAVE_DLISTS
+	// Enqueueing function to a display list if one is being compiled
+	if (_vgl_enqueue_list_func(glBlendColor, DLIST_FUNC_F32_F32_F32_F32, red, green, blue, alpha)) {
+		return;
+	}
+#endif
+	blend_color_value.x = red > 0.0f ? (red < 1.0f ? red : 1.0f) : 0.0f;
+	blend_color_value.y = green > 0.0f ? (green < 1.0f ? green : 1.0f) : 0.0f;
+	blend_color_value.z = blue > 0.0f ? (blue < 1.0f ? blue : 1.0f) : 0.0f;
+	blend_color_value.w = alpha > 0.0f ? (alpha < 1.0f ? alpha : 1.0f) : 0.0f;
+	if (blend_state && blend_needs_constant()) {
+		change_blend_factor();
+	}
+}
 
 void glBlendFunc(GLenum sfactor, GLenum dfactor) {
 	THREAD_SAFE()
@@ -154,6 +197,18 @@ void glBlendFunc(GLenum sfactor, GLenum dfactor) {
 	case GL_SRC_ALPHA_SATURATE:
 		blend_sfactor_rgb = blend_sfactor_a = SCE_GXM_BLEND_FACTOR_SRC_ALPHA_SATURATE;
 		break;
+	case GL_CONSTANT_COLOR:
+		blend_sfactor_rgb = blend_sfactor_a = BLEND_FACTOR_CONSTANT_COLOR;
+		break;
+	case GL_ONE_MINUS_CONSTANT_COLOR:
+		blend_sfactor_rgb = blend_sfactor_a = BLEND_FACTOR_ONE_MINUS_CONSTANT_COLOR;
+		break;
+	case GL_CONSTANT_ALPHA:
+		blend_sfactor_rgb = blend_sfactor_a = BLEND_FACTOR_CONSTANT_ALPHA;
+		break;
+	case GL_ONE_MINUS_CONSTANT_ALPHA:
+		blend_sfactor_rgb = blend_sfactor_a = BLEND_FACTOR_ONE_MINUS_CONSTANT_ALPHA;
+		break;
 	default:
 		SET_GL_ERROR_WITH_VALUE(GL_INVALID_ENUM, sfactor)
 	}
@@ -190,6 +245,18 @@ void glBlendFunc(GLenum sfactor, GLenum dfactor) {
 		break;
 	case GL_SRC_ALPHA_SATURATE:
 		blend_dfactor_rgb = blend_dfactor_a = SCE_GXM_BLEND_FACTOR_SRC_ALPHA_SATURATE;
+		break;
+	case GL_CONSTANT_COLOR:
+		blend_dfactor_rgb = blend_dfactor_a = BLEND_FACTOR_CONSTANT_COLOR;
+		break;
+	case GL_ONE_MINUS_CONSTANT_COLOR:
+		blend_dfactor_rgb = blend_dfactor_a = BLEND_FACTOR_ONE_MINUS_CONSTANT_COLOR;
+		break;
+	case GL_CONSTANT_ALPHA:
+		blend_dfactor_rgb = blend_dfactor_a = BLEND_FACTOR_CONSTANT_ALPHA;
+		break;
+	case GL_ONE_MINUS_CONSTANT_ALPHA:
+		blend_dfactor_rgb = blend_dfactor_a = BLEND_FACTOR_ONE_MINUS_CONSTANT_ALPHA;
 		break;
 	default:
 		SET_GL_ERROR_WITH_VALUE(GL_INVALID_ENUM, dfactor)
@@ -242,6 +309,18 @@ void glBlendFuncSeparate(GLenum srcRGB, GLenum dstRGB, GLenum srcAlpha, GLenum d
 	case GL_SRC_ALPHA_SATURATE:
 		blend_sfactor_rgb = SCE_GXM_BLEND_FACTOR_SRC_ALPHA_SATURATE;
 		break;
+	case GL_CONSTANT_COLOR:
+		blend_sfactor_rgb = BLEND_FACTOR_CONSTANT_COLOR;
+		break;
+	case GL_ONE_MINUS_CONSTANT_COLOR:
+		blend_sfactor_rgb = BLEND_FACTOR_ONE_MINUS_CONSTANT_COLOR;
+		break;
+	case GL_CONSTANT_ALPHA:
+		blend_sfactor_rgb = BLEND_FACTOR_CONSTANT_ALPHA;
+		break;
+	case GL_ONE_MINUS_CONSTANT_ALPHA:
+		blend_sfactor_rgb = BLEND_FACTOR_ONE_MINUS_CONSTANT_ALPHA;
+		break;
 	default:
 		SET_GL_ERROR_WITH_VALUE(GL_INVALID_ENUM, srcRGB)
 	}
@@ -278,6 +357,18 @@ void glBlendFuncSeparate(GLenum srcRGB, GLenum dstRGB, GLenum srcAlpha, GLenum d
 		break;
 	case GL_SRC_ALPHA_SATURATE:
 		blend_dfactor_rgb = SCE_GXM_BLEND_FACTOR_SRC_ALPHA_SATURATE;
+		break;
+	case GL_CONSTANT_COLOR:
+		blend_dfactor_rgb = BLEND_FACTOR_CONSTANT_COLOR;
+		break;
+	case GL_ONE_MINUS_CONSTANT_COLOR:
+		blend_dfactor_rgb = BLEND_FACTOR_ONE_MINUS_CONSTANT_COLOR;
+		break;
+	case GL_CONSTANT_ALPHA:
+		blend_dfactor_rgb = BLEND_FACTOR_CONSTANT_ALPHA;
+		break;
+	case GL_ONE_MINUS_CONSTANT_ALPHA:
+		blend_dfactor_rgb = BLEND_FACTOR_ONE_MINUS_CONSTANT_ALPHA;
 		break;
 	default:
 		SET_GL_ERROR_WITH_VALUE(GL_INVALID_ENUM, dstRGB)
@@ -316,6 +407,18 @@ void glBlendFuncSeparate(GLenum srcRGB, GLenum dstRGB, GLenum srcAlpha, GLenum d
 	case GL_SRC_ALPHA_SATURATE:
 		blend_sfactor_a = SCE_GXM_BLEND_FACTOR_SRC_ALPHA_SATURATE;
 		break;
+	case GL_CONSTANT_COLOR:
+		blend_sfactor_a = BLEND_FACTOR_CONSTANT_COLOR;
+		break;
+	case GL_ONE_MINUS_CONSTANT_COLOR:
+		blend_sfactor_a = BLEND_FACTOR_ONE_MINUS_CONSTANT_COLOR;
+		break;
+	case GL_CONSTANT_ALPHA:
+		blend_sfactor_a = BLEND_FACTOR_CONSTANT_ALPHA;
+		break;
+	case GL_ONE_MINUS_CONSTANT_ALPHA:
+		blend_sfactor_a = BLEND_FACTOR_ONE_MINUS_CONSTANT_ALPHA;
+		break;
 	default:
 		SET_GL_ERROR_WITH_VALUE(GL_INVALID_ENUM, srcAlpha)
 	}
@@ -352,6 +455,18 @@ void glBlendFuncSeparate(GLenum srcRGB, GLenum dstRGB, GLenum srcAlpha, GLenum d
 		break;
 	case GL_SRC_ALPHA_SATURATE:
 		blend_dfactor_a = SCE_GXM_BLEND_FACTOR_SRC_ALPHA_SATURATE;
+		break;
+	case GL_CONSTANT_COLOR:
+		blend_dfactor_a = BLEND_FACTOR_CONSTANT_COLOR;
+		break;
+	case GL_ONE_MINUS_CONSTANT_COLOR:
+		blend_dfactor_a = BLEND_FACTOR_ONE_MINUS_CONSTANT_COLOR;
+		break;
+	case GL_CONSTANT_ALPHA:
+		blend_dfactor_a = BLEND_FACTOR_CONSTANT_ALPHA;
+		break;
+	case GL_ONE_MINUS_CONSTANT_ALPHA:
+		blend_dfactor_a = BLEND_FACTOR_ONE_MINUS_CONSTANT_ALPHA;
 		break;
 	default:
 		SET_GL_ERROR_WITH_VALUE(GL_INVALID_ENUM, dstAlpha)
