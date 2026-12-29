@@ -4,14 +4,19 @@ The same program is built with the original vitaGL (`0346b5f`) and with vitaGL2.
 results against what OpenGL ES 2.0 defines, runs four stress tests and measures the speed. `run.py` then compares the
 pictures of both versions, and those of vitaGL2 with the ones in `expected`. All shaders are compiled on the PC.
 
-43 more checks exist only in vitaGL2: the scenes `package` (6, [shader packages](../../docs/shader-package.md)) and `lifetime` (10,
+The other checks exist only in vitaGL2, 484 are right in all: the scenes `package` (6, [shader packages](../../docs/shader-package.md)) and `lifetime` (10,
 nothing is freed or read too early, see [architecture.md](../../docs/architecture.md)) and `direct` (8, `vglDrawProgramDirect`
-between ordinary draws), a framebuffer in the display buffer after a change of the resolution (1), and in `compressed` 18 for
-`glCompressedTexSubImage2D`. All are right.
+between ordinary draws), a framebuffer in the display buffer after a change of the resolution (1), in `compressed` 18 for
+`glCompressedTexSubImage2D`, `multisample` (27, edges, depth and stencil of each sample, `glSampleCoverage`) and `constant` (287,
+`glBlendColor` with random factors, equations and masks against the formulas of OpenGL, and a stress test with 4000 colors).
 
     python tests/vita/build.py
     python tests/vita/run.py original vitagl2
+    python tests/vita/run.py vitagl2-2x vitagl2-4x
     python tests/vita/run.py --bench original vitagl2 vitagl2 original original vitagl2
+
+`vitagl2-2x` and `vitagl2-4x` are vitaGL2 with multisampling of the display; all checks are right there too. After
+`build.py vitagl2 HAVE_ACCURATE_MSAA=1` framebuffers have their own number of samples as well (496 checks).
 
 `run.py` says at its top what it needs. The app has the title id VGL2TESTS and runs under VitaDbg, which restarts the GPU
 if a test hangs it. After an intended change of a picture, look at `build/vita/vitagl2/*.png`, then use `--accept`.
@@ -48,8 +53,19 @@ Differences below about 10 percent of CPU time say nothing: where the linker put
 or 4400 bytes that never run, added to the same library, moved "small draws" from 2955 to 2750 or 2940 and "a new matrix" from
 3280 to 3070 or 3390. Even eight calls of `sceClibMemcpy` (`copy`), which use no code of the library, took 6.7 to 8.5 ms.
 
+Measured again on 2026-12-29, CPU time, four different places of the code with two or four starts each:
+
+| Test | original | mean | vitaGL2 | mean |
+|---|---|---|---|---|
+| 1000 small draws | 2725 to 2961 | 2870 | 2714 to 2977 | 2824 |
+| 1000 draws with a new matrix | 3306 to 3383 | 3335 | 3044 to 3396 | 3212 |
+| 1000 texture, blend and viewport changes | 5044 to 5504 | 5219 | 5067 to 5615 | 5237 |
+
+So there is no difference that could be measured. 100 draws that each have a new `glBlendColor` take 13.7 ms, 30 layers with the
+same one 0.13 ms CPU and 14.4 ms in all (ordinary blending: 6.0 ms).
+
 Texture uploads are nearly only copying. Their time differed between starts by up to 70 percent (4.3 to 7.3 ms CPU) with the
 same library, so compare them only over several starts. Next candidates for faster code: buffer updates (90 microseconds for
 each `glBufferSubData` with draw) and framebuffer changes.
 
-Not covered: fixed function drawing (needs `libshacccg.suprx`), multisampling, large scenes, long running times.
+Not covered: fixed function drawing (needs `libshacccg.suprx`), large scenes, long running times.
