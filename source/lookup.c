@@ -317,6 +317,7 @@ static const struct {
 	{"glScaled", (void *)glScaled},
 	{"glScalef", (void *)glScalef},
 	{"glScalex", (void *)glScalex},
+	{"glSampleCoverage", (void *)glSampleCoverage},
 	{"glScissor", (void *)glScissor},
 	{"glShadeModel", (void *)glShadeModel},
 	{"glShaderBinary", (void *)glShaderBinary},

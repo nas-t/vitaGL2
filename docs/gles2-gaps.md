@@ -8,15 +8,15 @@ State after the first step of vitaGL2. Everything here was found by reading the 
 | Function | Why |
 |---|---|
 | `glBlendColor` | sceGxm has no constant blend factor. It would have to become part of the fragment shader. |
-| `glSampleCoverage` | Not written yet, no known counterpart in sceGxm. |
 
 ## Added compared with vitaGL `0346b5f`
 
-`glCompressedTexSubImage2D` (and `glCompressedTextureSubImage2D`), `glDetachShader`, `glGetRenderbufferParameteriv`, `glGetShaderPrecisionFormat`, `glGetTexParameterfv`,
+`glCompressedTexSubImage2D` (and `glCompressedTextureSubImage2D`), `glDetachShader`, `glSampleCoverage`, `glGetRenderbufferParameteriv`, `glGetShaderPrecisionFormat`, `glGetTexParameterfv`,
 `glGetTexParameteriv`, `glGetUniformfv`, `glGetUniformiv`, `glIsBuffer`, `glTexParameterfv`, `glValidateProgram`
 
 ## Changed behaviour
 
+* `glGetIntegerv` knows `GL_SAMPLES` and `GL_SAMPLE_BUFFERS`.
 * `glGetError` returns the first error since the last call, not the latest.
 * `glLinkProgram` can be called again. With the same shaders all locations stay valid and the uniforms become 0; with
   other shaders everything is built anew. If a link fails because a shader is missing or not compiled, the program
@@ -71,6 +71,9 @@ State after the first step of vitaGL2. Everything here was found by reading the 
 * `glCompressedTexSubImage2D` cannot change cube maps in ETC1, ETC2 or ATC (`GL_INVALID_OPERATION`), because they are stored
   decompressed. PVRTC (version 1) only takes whole levels, as its extension says. ETC1 is allowed, more than its extension asks for.
 * `GL_PACK_ALIGNMENT` does not exist: `glReadPixels` always writes rows without padding.
+* `glSampleCoverage` changes the mask in the depth buffer with an invisible draw over the whole width, after every change of
+  value, scissor region or framebuffer and after every `glClear`. It counts only with multisampling, as OpenGL says.
+* `GL_SAMPLE_ALPHA_TO_COVERAGE` does not exist (`GL_INVALID_ENUM`).
 * `glValidateProgram` only repeats the result of the link.
 * Fixed function drawing makes its Cg shaders at run time and therefore needs `libshacccg.suprx`.
 * `glGetString(GL_VERSION)` says OpenGL ES 2.0 although the points above are open.

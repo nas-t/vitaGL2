@@ -33,6 +33,7 @@ static prog color, tex, cube, uniforms, heavy;
 static const float identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
 static uint8_t pixels[WIDTH * HEIGHT * 4];
 static int cell, checks, wrong;
+static int samples; // Of multisampling: 0, 2 or 4
 static struct { const char *name; int cell, r, g, b, tolerance; } expected[COLUMNS * 8];
 static int expected_num;
 static unsigned seed = 1;
@@ -855,6 +856,12 @@ static void check_display_buffer(void) {
 	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t, 0);
 	glClearColor(1, 0, 0, 1);
 	glClear(GL_COLOR_BUFFER_BIT); // Into the texture's own memory
+	if (samples) { // The display buffer would need one surface with samples and one without
+		int right = refused && !vglUseDisplayBuffer(f) && red_or_green(500) == 1 && glGetError() == GL_NO_ERROR;
+		checks++, wrong += !right;
+		say("display buffer: %s with multisampling\n", right ? "right" : "WRONG");
+		return;
+	}
 	int own = red_or_green(500), shown = 1, back = 1;
 	glClearColor(0, 1, 0, 1);
 	for (int i = 0; i < 120; i++) {
@@ -1006,6 +1013,141 @@ static void scene_copy(void) {
 	next_cell(), textured(0, 0, 1, 1), expect("glCopyTexSubImage2D", 0, 255, 255, 2);
 	glDeleteTextures(1, &t);
 }
+
+#ifdef GL_PROGRAM_PACKAGE_VGL
+// The right part of the pixel in the middle of a cell of the given size, from 0.45 on
+static void half_pixel(int w, int h, float z, float r, float g, float b, float a) {
+	rect(((w / 2 + 0.45f) / w) * 2 - 1, -1, ((w / 2 + 1) / (float)w) * 2 - 1, 1, z, r, g, b, a);
+}
+
+static void covered(const char *name, float value, int inverted, int part) {
+	next_cell();
+	glSampleCoverage(value, inverted);
+	full(1, 1, 1, 1);
+	part = samples ? part * 255 / 4 : 255;
+	expect(name, part, part, part, 2);
+}
+
+static void scene_multisample(void) {
+	enum { W = CELL_W - 4, H = CELL_H - 4 };
+	const int half = samples ? 128 : 255;
+	GLint buffers = -1, n = -1;
+	glGetIntegerv(GL_SAMPLE_BUFFERS, &buffers);
+	glGetIntegerv(GL_SAMPLES, &n);
+	checks++;
+	if (n != samples || buffers != !!samples) say("WRONG multisample: %d buffers with %d samples\n", buffers, n), wrong++;
+	next_cell(), half_pixel(W, H, 0, 1, 1, 1, 1), expect("edge", half, half, half, 2);
+	// A slanted edge has as many steps as there are samples, and half of the cell stays dark
+	next_cell();
+	vertex t[3] = {{-1, -1, 0, 1, {1, 1, 1, 1}}, {1, -1, 0, 1, {1, 1, 1, 1}}, {1, 1, 0, 1, {1, 1, 1, 1}}};
+	attributes(t);
+	glDrawArrays(GL_TRIANGLES, 0, 3);
+	glReadPixels(cell % COLUMNS * CELL_W + 2, cell / COLUMNS * CELL_H + 2, W, H, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+	int level[5] = {0}, other = 0, sum = 0;
+	for (int i = 0; i < W * H; i++) {
+		int v = pixels[i * 4], k = (v + 32) / 64;
+		sum += v;
+		if (abs(v - k * 255 / 4) > 2) other++;
+		else level[k]++;
+	}
+	checks++;
+	if (other || !level[0] || !level[4] || !level[2] != !samples || !level[1] != (samples != 4) || !level[3] != (samples != 4) || abs(sum / (W * H) - 127) > 4)
+		say("WRONG multisample: slanted edge %d %d %d %d %d, others %d, mean %d\n", level[0], level[1], level[2], level[3], level[4], other, sum / (W * H)), wrong++;
+	// Every sample has its own depth and stencil
+	next_cell();
+	glEnable(GL_DEPTH_TEST);
+	rect(-1, -1, 1, 1, 0.5f, 1, 0, 0, 1);
+	half_pixel(W, H, -0.5f, 0, 1, 0, 1);
+	rect(-1, -1, 1, 1, 0, 0, 0, 1, 1);
+	glDisable(GL_DEPTH_TEST);
+	expect("depth", 0, half, samples ? 128 : 0, 2);
+	next_cell();
+	glEnable(GL_STENCIL_TEST);
+	glStencilFunc(GL_ALWAYS, 1, 0xFF);
+	glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
+	half_pixel(W, H, 0, 0, 1, 0, 1);
+	glStencilFunc(GL_NOTEQUAL, 1, 0xFF);
+	glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+	full(0, 0, 1, 1);
+	glDisable(GL_STENCIL_TEST);
+	expect("stencil", 0, half, samples ? 128 : 0, 2);
+	// Blending
+	next_cell();
+	half_pixel(W, H, 0, 1, 0, 0, 1);
+	glEnable(GL_BLEND);
+	glBlendFunc(GL_ONE, GL_ONE);
+	full(0, 1, 0, 1);
+	expect("blending over an edge", half, 255, 0, 2);
+	next_cell();
+	full(0, 0, 1, 1);
+	glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+	half_pixel(W, H, 0, 1, 0, 0, 0.5f);
+	expect("blended edge", half / 2, 0, 255 - half / 2, 3);
+	glDisable(GL_BLEND);
+	// Framebuffers
+	const int own = vglGetCapability("glFramebufferTexture2DMultisample")->support == VGL_NATIVE; // Otherwise as many samples as the display
+	for (int i = 0; i < (own ? 6 : 2); i++) {
+		GLuint image, f = target(&image, 16, i & 1 ? GL_HALF_FLOAT_OES : GL_UNSIGNED_BYTE);
+		if (own) glFramebufferTexture2DMultisample(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, image, 0, i / 2 * 2);
+		glGetIntegerv(GL_SAMPLES, &n);
+		checks++;
+		if (n != (own ? i / 2 * 2 : samples)) say("WRONG multisample: %d samples in framebuffer %d\n", n, i), wrong++;
+		const int half = n ? 128 : 255;
+		glViewport(0, 0, 16, 16);
+		glClear(GL_COLOR_BUFFER_BIT);
+		glUseProgram(color.id);
+		half_pixel(16, 16, 0, 1, 1, 0, 1);
+		glEnable(GL_SAMPLE_COVERAGE);
+		glSampleCoverage(0.5f, GL_FALSE);
+		rect(-1, -1, 0, 1, 0, 0, 1, 0, 1);
+		glDisable(GL_SAMPLE_COVERAGE);
+		glBindFramebuffer(GL_FRAMEBUFFER, 0);
+		use_tex();
+		next_cell(), textured(8.5f / 16, 0.5f, 8.5f / 16, 0.5f), expect(i & 1 ? "edge in a half float framebuffer" : "edge in a framebuffer", half, half, 0, 2);
+		next_cell(), textured(4.5f / 16, 0.5f, 4.5f / 16, 0.5f), expect(i & 1 ? "coverage in a half float framebuffer" : "coverage in a framebuffer", 0, half, 0, 2);
+		glUseProgram(color.id);
+		glDeleteFramebuffers(1, &f);
+		glDeleteTextures(1, &image);
+	}
+	// glSampleCoverage
+	glEnable(GL_SAMPLE_COVERAGE);
+	covered("coverage 0", 0, 0, 0);
+	covered("coverage 0.5", 0.5f, 0, 2);
+	covered("coverage 1", 1, 0, 4);
+	covered("coverage above 1", 7, 0, 4);
+	covered("coverage 0 inverted", 0, 1, 4);
+	covered("coverage 0.5 inverted", 0.5f, 1, 2);
+	covered("coverage 1 inverted", 1, 1, 0);
+	covered("coverage 0.25", 0.25f, 0, samples == 4 ? 1 : 2);
+	covered("coverage 0.75 inverted", 0.75f, 1, samples == 4 ? 1 : 0);
+	covered("coverage and the rest", 0.5f, 0, 2); // Together both draws reach every sample once
+	glEnable(GL_BLEND);
+	glBlendFunc(GL_ONE, GL_ONE);
+	glSampleCoverage(0.5f, GL_TRUE);
+	full(1, 1, 1, 1);
+	glDisable(GL_BLEND);
+	expected[expected_num - 1].r = expected[expected_num - 1].g = expected[expected_num - 1].b = 255;
+	next_cell();
+	glSampleCoverage(0.5f, GL_FALSE);
+	glEnable(GL_SCISSOR_TEST);
+	glScissor(cell % COLUMNS * CELL_W + 2, cell / COLUMNS * CELL_H + 2, W, H);
+	full(1, 0, 0, 1);
+	expect("scissored coverage", half, 0, 0, 2);
+	next_cell(); // Outside of the scissor region
+	full(1, 0, 0, 1);
+	expect("outside of the scissor region", 0, 0, 0, 2);
+	next_cell(); // Clearing reaches every sample
+	glScissor(cell % COLUMNS * CELL_W + 2, cell / COLUMNS * CELL_H + 2, W, H);
+	glClearColor(0, 1, 0, 1);
+	glClear(GL_COLOR_BUFFER_BIT);
+	full(1, 0, 0, 1);
+	expect("clear with coverage", half, 255 - half, 0, 2);
+	glClearColor(0, 0, 0, 1);
+	glDisable(GL_SCISSOR_TEST);
+	glDisable(GL_SAMPLE_COVERAGE);
+	next_cell(), full(1, 0, 0, 1), expect("coverage switched off", 255, 0, 0, 2);
+}
+#endif
 
 static void run_scene(const char *name, void (*scene)(void)) {
 	say("scene %s\n", name);
@@ -1318,7 +1460,8 @@ int main(void) {
 	SceIoStat st;
 	while (sceIoGetstat(FOLDER "/wait", &st) >= 0) sceKernelDelayThread(200 * 1000);
 
-	vglInitExtended(0, WIDTH, HEIGHT, 8 * 1024 * 1024, SCE_GXM_MULTISAMPLE_NONE);
+	samples = sceIoGetstat(FOLDER "/msaa4", &st) >= 0 ? 4 : sceIoGetstat(FOLDER "/msaa2", &st) >= 0 ? 2 : 0;
+	vglInitExtended(0, WIDTH, HEIGHT, 8 * 1024 * 1024, samples == 4 ? SCE_GXM_MULTISAMPLE_4X : samples ? SCE_GXM_MULTISAMPLE_2X : SCE_GXM_MULTISAMPLE_NONE);
 	vglWaitVblankStart(GL_FALSE);
 	color = program("color");
 	tex = program("tex");
@@ -1355,6 +1498,7 @@ int main(void) {
 	SCENE(package);
 	SCENE(lifetime);
 	SCENE(direct);
+	SCENE(multisample);
 #endif
 
 speed:

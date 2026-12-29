@@ -34,6 +34,10 @@ GLboolean dirty_scissor_state = GL_FALSE; // Flag for when scissor test update m
 // Scissor Test
 scissor_region region; // Current scissor test region setup
 GLboolean scissor_test_state = GL_FALSE; // Current state for GL_SCISSOR_TEST
+GLboolean sample_coverage_state = GL_FALSE; // Current state for GL_SAMPLE_COVERAGE
+GLfloat sample_coverage_value = 1.0f; // Part of the samples that glSampleCoverage lets through
+GLboolean sample_coverage_invert = GL_FALSE; // Whether it lets through the others instead
+SceGxmVertexProgram *coverage_vertex_program; // Draws strips for glSampleCoverage
 SceGxmFragmentProgram *scissor_test_fragment_program; // Scissor test fragment program
 vector4f *scissor_test_vertices = NULL; // Scissor test region vertices
 #ifndef STORE_DEPTH_STENCIL
@@ -253,6 +257,24 @@ inline __attribute__((always_inline)) void update_alpha_test_settings() {
 	}
 }
 
+// Clears the mask of the samples glSampleCoverage keeps from being drawn, everywhere in the scissor region.
+// The samples of a pixel lie at (k + 0.5) / samples from its left side, each at another height
+static void update_sample_coverage(uint32_t width) {
+	const int samples = VGL_ACTIVE_MSAA_MODE == SCE_GXM_MULTISAMPLE_4X ? 4 : 2;
+	const float part = (int)(sample_coverage_value * samples + 0.5f) / (float)samples;
+	const float strip[4] = {sample_coverage_invert ? 0.0f : part, sample_coverage_invert ? part : 1.0f, 2.0f / width, 0.0f};
+	if (strip[0] == strip[1]) {
+		return;
+	}
+	backend_set_front_stencil_func(SCE_GXM_STENCIL_FUNC_NEVER, SCE_GXM_STENCIL_OP_KEEP, SCE_GXM_STENCIL_OP_KEEP, SCE_GXM_STENCIL_OP_KEEP, 0, 0);
+	backend_set_back_stencil_func(SCE_GXM_STENCIL_FUNC_NEVER, SCE_GXM_STENCIL_OP_KEEP, SCE_GXM_STENCIL_OP_KEEP, SCE_GXM_STENCIL_OP_KEEP, 0, 0);
+	backend_set_vertex_program(coverage_vertex_program);
+	void *vertex_buffer;
+	backend_reserve_vertex_default_uniforms(&vertex_buffer);
+	vglSetUniformData(vertex_buffer, SCE_GXM_PARAMETER_TYPE_F32, 0, 1, 4, strip, SCE_GXM_PARAMETER_TYPE_F32);
+	backend_draw(SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16, default_quads_idx_ptr, width * 6);
+}
+
 void update_scissor_test() {
 	const float scissor_depth = 1.0f;
 
@@ -350,6 +372,10 @@ void update_scissor_test() {
 
 	backend_draw_precomputed(&clear_draw_state);
 
+	if (sample_coverage_state && VGL_ACTIVE_MSAA_MODE != SCE_GXM_MULTISAMPLE_NONE) {
+		update_sample_coverage(active_w);
+	}
+
 	// Restoring viewport and culling
 	validate_viewport();
 	change_cull_mode();
@@ -386,6 +412,18 @@ void reset_scissor_test_region(void) {
  * - IMPLEMENTATION STARTS HERE -
  * ------------------------------
  */
+
+void glSampleCoverage(GLfloat value, GLboolean invert) {
+	THREAD_SAFE()
+
+	value = value > 0.0f ? (value < 1.0f ? value : 1.0f) : 0.0f;
+	invert = invert ? GL_TRUE : GL_FALSE;
+	if (sample_coverage_state && (value != sample_coverage_value || invert != sample_coverage_invert)) {
+		dirty_scissor_state = GL_TRUE;
+	}
+	sample_coverage_value = value;
+	sample_coverage_invert = invert;
+}
 
 void glScissor(GLint x, GLint y, GLsizei width, GLsizei height) {
 	THREAD_SAFE()

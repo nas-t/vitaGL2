@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Builds the tests for the Vita twice: build/vita/original.vpk and build/vita/vitagl2.vpk
 
+Arguments: original, vitagl2 (default: both) and flags for vitaGL2 such as HAVE_ACCURATE_MSAA=1
 VITASDK names the SDK, VITA_SHADERC the shader compiler (commit 05d1e7f or newer). The original vitaGL comes from the
 history of this repository.
 """
@@ -47,11 +48,11 @@ def shaders(out):
     return [*sorted(out.glob("*.gxp")), good, broken]
 
 
-def app(name, root, files):
+def app(name, root, files, flags=()):
     out = OUT / name
     (OUT / f"{name}.vpk").unlink(missing_ok=True)  # so that nobody tests an old one
     build.ROOT = root
-    if build.build([], out=out / "lib")[1]:
+    if build.build(flags, out=out / "lib")[1]:
         sys.exit(1)
     bin = Path(build.tool("gcc")).parent
     for padding in (0, 8192):
@@ -69,7 +70,9 @@ def app(name, root, files):
     print(OUT / f"{name}.vpk")
 
 
-def main(names=("original", "vitagl2")):
+def main(args):
+    flags = [a for a in args if "=" in a]
+    names = [a for a in args if "=" not in a] or ("original", "vitagl2")
     files = shaders(OUT / "shaders")
     if "original" in names:
         old = OUT / "original-source"
@@ -78,8 +81,8 @@ def main(names=("original", "vitagl2")):
             tarfile.open(fileobj=io.BytesIO(data)).extractall(old, filter="data")
         app("original", old, files)
     if "vitagl2" in names:
-        app("vitagl2", ROOT, files)
+        app("vitagl2", ROOT, files, flags)
 
 
 if __name__ == "__main__":
-    main(sys.argv[1:] or ("original", "vitagl2"))
+    main(sys.argv[1:])

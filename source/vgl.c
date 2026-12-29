@@ -42,6 +42,7 @@ size_t max_fcache_size = 0;
 // Precompiled blit shaders
 #include "shaders/precompiled_blit_f.h"
 #include "shaders/precompiled_blit_v.h"
+#include "shaders/precompiled_coverage_v.h"
 
 SceGxmShaderPatcherId clear_vertex_id;
 SceGxmShaderPatcherId clear_fragment_id;
@@ -362,6 +363,11 @@ GLboolean vglInitWithCustomSizes(int pool_size, int width, int height, int ram_p
 	backend_create_mask_update_fragment_program(&scissor_test_fragment_program);
 
 	scissor_test_vertices = gpu_alloc_mapped_for_cpu(1 * sizeof(vector4f));
+
+	// Sample coverage shader register
+	SceGxmShaderPatcherId coverage_vertex_id;
+	backend_register_program((SceGxmProgram *)&coverage_v, &coverage_vertex_id);
+	{ patch_vertex_program(coverage_vertex_id, NULL, 0, NULL, 0, &coverage_vertex_program); }
 
 	// Init texture units
 	for (int i = 0; i < COMBINED_TEXTURE_IMAGE_UNITS_NUM; i++) {

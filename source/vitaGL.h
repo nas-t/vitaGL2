@@ -316,6 +316,11 @@ extern "C" {
 #define GL_NORMAL_ARRAY_POINTER                         0x808F
 #define GL_COLOR_ARRAY_POINTER                          0x8090
 #define GL_TEXTURE_COORD_ARRAY_POINTER                  0x8092
+#define GL_SAMPLE_COVERAGE                              0x80A0
+#define GL_SAMPLE_BUFFERS                               0x80A8
+#define GL_SAMPLES                                      0x80A9
+#define GL_SAMPLE_COVERAGE_VALUE                        0x80AA
+#define GL_SAMPLE_COVERAGE_INVERT                       0x80AB
 #define GL_BLEND_DST_RGB                                0x80C8
 #define GL_BLEND_SRC_RGB                                0x80C9
 #define GL_BLEND_DST_ALPHA                              0x80CA
@@ -989,6 +994,7 @@ void glSamplerParameteri(GLuint target, GLenum pname, GLint param);
 void glScaled(GLdouble x, GLdouble y, GLdouble z);
 void glScalef(GLfloat x, GLfloat y, GLfloat z);
 void glScalex(GLfixed x, GLfixed y, GLfixed z);
+void glSampleCoverage(GLfloat value, GLboolean invert);
 void glScissor(GLint x, GLint y, GLsizei width, GLsizei height);
 void glShadeModel(GLenum mode);
 void glShaderBinary(GLsizei count, const GLuint *handles, GLenum binaryFormat, const void *binary, GLsizei length);

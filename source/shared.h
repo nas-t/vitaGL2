@@ -1101,6 +1101,9 @@ extern GLboolean depth_mask_state; // Current state for glDepthMask
 // Scissor Test
 extern scissor_region region; // Current scissor test region setup
 extern GLboolean scissor_test_state; // Current state for GL_SCISSOR_TEST
+extern GLboolean sample_coverage_state; // Current state for GL_SAMPLE_COVERAGE
+extern GLfloat sample_coverage_value; // Part of the samples that glSampleCoverage lets through
+extern GLboolean sample_coverage_invert; // Whether it lets through the others instead
 extern SceGxmPrecomputedVertexState scissor_clear_vertex_state; // Precomputed vertex state for the fullscreen mask clear
 extern SceGxmPrecomputedDraw clear_draw_state; // Precomputed draw state for fullscreen clear draws
 extern SceGxmPrecomputedDraw blit_draw_state; // Precomputed draw state for framebuffer blits
@@ -1245,6 +1248,7 @@ extern uint8_t dirty_framebuffer; // Flag whether current in use framebuffer is 
 
 // Scissor test shaders
 extern SceGxmFragmentProgram *scissor_test_fragment_program; // Scissor test fragment program
+extern SceGxmVertexProgram *coverage_vertex_program; // Draws strips for glSampleCoverage
 extern vector4f *scissor_test_vertices; // Scissor test region vertices
 
 extern uint16_t *depth_clear_indices; // Memblock starting address for clear screen indices

@@ -2,6 +2,7 @@
 """Runs the tests on a real Vita and compares the original vitaGL with vitaGL2.
 
   run.py original|vitagl2 ...   installs and runs these versions, results in build/vita/<version>
+  run.py vitagl2-2x vitagl2-4x  the same with multisampling, only the checks count
   run.py --bench original|vitagl2 ...   only the speed; name both several times, single starts differ
   run.py --compare              only compares the last results
   run.py --accept               makes the last pictures of vitaGL2 the expected ones
@@ -40,7 +41,8 @@ def measure(name, bench):
     vita.command("screen on")
     vita.command("quit " + APP)
     time.sleep(1)
-    with Vpk(str(OUT / f"{name}.vpk")) as v, vdb_client.Client(vita.HOST, vdb_app.pairing_code(vita.HOST, None)) as c:
+    version, _, multisample = name.partition("-")
+    with Vpk(str(OUT / f"{version}.vpk")) as v, vdb_client.Client(vita.HOST, vdb_app.pairing_code(vita.HOST, None)) as c:
         c.install(v, True)
     time.sleep(2)
     with vita.connect() as f:
@@ -49,7 +51,10 @@ def measure(name, bench):
         for n in vita.names(f, FOLDER):
             f.delete(f"/{FOLDER}/{n}")
     vita.write(FOLDER + "/wait", b"")
+    if multisample:
+        vita.write(FOLDER + "/msaa" + multisample[0], b"")
     folder = OUT / name
+    folder.mkdir(exist_ok=True)
     if bench:
         vita.write(FOLDER + "/bench", b"")
     else:
@@ -163,7 +168,7 @@ def main(args):
             picture(f).save(EXPECTED / (f.stem + ".png"), optimize=True)
         return 0
     if args != ["--compare"]:
-        if not args or set(args) - {"original", "vitagl2"}:
+        if not args or set(args) - {"original", "vitagl2", "vitagl2-2x", "vitagl2-4x"}:
             sys.exit(__doc__)
         for name in args:
             if not measure(name, False):

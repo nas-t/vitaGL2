@@ -61,7 +61,8 @@ static const vglCapability capabilities[] = {
 	{"glBlendColor", NO, "sceGxm has no constant blend factor"},
 	{"glScissor", EMULATED, "Tiles are clipped by the GPU, the rest with an invisible draw for every change"},
 	{"glStencilFuncSeparate", YES, NULL},
-	{"glSampleCoverage", NO, NULL},
+	{"glSampleCoverage", EMULATED, "An invisible draw for every change. Counts only with multisampling, as in OpenGL"},
+	{"GL_SAMPLE_ALPHA_TO_COVERAGE", NO, NULL},
 	{"multisampling of the display", YES, "Chosen with vglInitExtended"},
 #ifdef HAVE_ACCURATE_MSAA
 	{"glFramebufferTexture2DMultisample", YES, NULL},

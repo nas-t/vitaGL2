@@ -284,6 +284,12 @@ void glGetBooleanv(GLenum pname, GLboolean *params) {
 	case GL_SCISSOR_TEST:
 		*params = scissor_test_state;
 		break;
+	case GL_SAMPLE_COVERAGE:
+		*params = sample_coverage_state;
+		break;
+	case GL_SAMPLE_COVERAGE_INVERT:
+		*params = sample_coverage_invert;
+		break;
 	case GL_CULL_FACE:
 		*params = cull_face_state;
 		break;
@@ -331,6 +337,9 @@ void glGetFloatv(GLenum pname, GLfloat *data) {
 		break;
 	case GL_POLYGON_OFFSET_UNITS: // Polygon offset units
 		*data = pol_units;
+		break;
+	case GL_SAMPLE_COVERAGE_VALUE:
+		*data = sample_coverage_value;
 		break;
 	case GL_MODELVIEW_MATRIX: // Modelview matrix
 		// Since we use column-major matrices internally, wee need to transpose it before returning it to the application
@@ -396,6 +405,9 @@ void glGetDoublev(GLenum pname, GLdouble *data) {
 		break;
 	case GL_POLYGON_OFFSET_UNITS: // Polygon offset units
 		*data = pol_units;
+		break;
+	case GL_SAMPLE_COVERAGE_VALUE:
+		*data = sample_coverage_value;
 		break;
 	case GL_MODELVIEW_MATRIX: // Modelview matrix
 		// Since we use column-major matrices internally, wee need to transpose it before returning it to the application
@@ -502,6 +514,15 @@ void glGetIntegerv(GLenum pname, GLint *data) {
 		break;
 	case GL_STENCIL_CLEAR_VALUE:
 		*data = stencil_value;
+		break;
+	case GL_SAMPLE_BUFFERS:
+		*data = VGL_ACTIVE_MSAA_MODE != SCE_GXM_MULTISAMPLE_NONE;
+		break;
+	case GL_SAMPLES:
+		*data = VGL_ACTIVE_MSAA_MODE == SCE_GXM_MULTISAMPLE_4X ? 4 : VGL_ACTIVE_MSAA_MODE == SCE_GXM_MULTISAMPLE_2X ? 2 : 0;
+		break;
+	case GL_SAMPLE_COVERAGE_INVERT:
+		*data = sample_coverage_invert;
 		break;
 	case GL_MAX_VERTEX_UNIFORM_COMPONENTS:
 	case GL_MAX_FRAGMENT_UNIFORM_COMPONENTS:
@@ -788,6 +809,9 @@ GLboolean glIsEnabled(GLenum cap) {
 		break;
 	case GL_SCISSOR_TEST:
 		ret = scissor_test_state;
+		break;
+	case GL_SAMPLE_COVERAGE:
+		ret = sample_coverage_state;
 		break;
 	case GL_CULL_FACE:
 		ret = cull_face_state;

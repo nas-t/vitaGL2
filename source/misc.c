@@ -437,6 +437,10 @@ void glEnable(GLenum cap) {
 		scissor_test_state = GL_TRUE;
 		dirty_scissor_state = GL_TRUE;
 		break;
+	case GL_SAMPLE_COVERAGE:
+		sample_coverage_state = GL_TRUE;
+		dirty_scissor_state = GL_TRUE;
+		break;
 	case GL_CULL_FACE:
 		cull_face_state = GL_TRUE;
 		change_cull_mode();
@@ -572,6 +576,10 @@ void glDisable(GLenum cap) {
 		scissor_test_state = GL_FALSE;
 		dirty_scissor_state = GL_TRUE;
 		break;
+	case GL_SAMPLE_COVERAGE:
+		sample_coverage_state = GL_FALSE;
+		dirty_scissor_state = GL_TRUE;
+		break;
 	case GL_CULL_FACE:
 		cull_face_state = GL_FALSE;
 		change_cull_mode();
@@ -664,6 +672,12 @@ void glClear(GLbitfield mask) {
 		SET_GL_ERROR(GL_INVALID_VALUE);
 	}
 #endif
+	// glSampleCoverage does not count for clearing
+	const GLboolean coverage = sample_coverage_state && VGL_ACTIVE_MSAA_MODE != SCE_GXM_MULTISAMPLE_NONE;
+	if (coverage) {
+		sample_coverage_state = GL_FALSE;
+		dirty_scissor_state = GL_TRUE;
+	}
 	scene_reset();
 
 	// Invalidating viewport and culling
@@ -754,6 +768,11 @@ void glClear(GLbitfield mask) {
 
 	vglRestoreFragmentUniformBuffer();
 	vglRestoreVertexUniformBuffer();
+
+	if (coverage) {
+		sample_coverage_state = GL_TRUE;
+		dirty_scissor_state = GL_TRUE;
+	}
 }
 
 void glClearColor(GLfloat red, GLfloat green, GLfloat blue, GLfloat alpha) {

@@ -627,10 +627,49 @@ static void es100_shaders(void) {
 	CHECK(f[0] == 5 && f[4] == 6 && f[8] == 7);
 }
 
+/* Clears the mask of some samples with one strip for each column of pixels */
+static void sample_coverage(void) {
+	vglInitWithCustomSizes(0x10000, 960, 544, 32 << 20, 16 << 20, 8 << 20, 0, SCE_GXM_MULTISAMPLE_4X);
+	glUseProgram(link(LOAD_VERTEX(basic_vert), LOAD_FRAGMENT(basic_frag)));
+	static const float quad[4 * 6];
+	for (int i = 0; i < 2; i++) {
+		glEnableVertexAttribArray(i);
+		glVertexAttribPointer(i, 2, GL_FLOAT, GL_FALSE, 24, quad);
+	}
+	GLint n;
+	GLfloat v;
+	glGetIntegerv(GL_SAMPLES, &n);
+	EQUAL(n, 4);
+	glSampleCoverage(0.5f, GL_TRUE);
+	glClear(GL_COLOR_BUFFER_BIT);
+	int before = test_gxm.draws;
+	glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+	EQUAL(test_gxm.draws, before + 1); /* not enabled */
+	glEnable(GL_SAMPLE_COVERAGE);
+	CHECK(glIsEnabled(GL_SAMPLE_COVERAGE));
+	glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+	EQUAL(test_gxm.draws, before + 3);
+	glSampleCoverage(0.5f, GL_TRUE);
+	glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+	EQUAL(test_gxm.draws, before + 4); /* nothing changed */
+	glClear(GL_COLOR_BUFFER_BIT);
+	EQUAL(test_gxm.draws, before + 4);
+	glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+	EQUAL(test_gxm.draws, before + 6); /* the clear had switched it off */
+	glSampleCoverage(7, GL_FALSE);
+	glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+	EQUAL(test_gxm.draws, before + 7); /* all samples: no strips */
+	glGetFloatv(GL_SAMPLE_COVERAGE_VALUE, &v);
+	CHECK(v == 1);
+	glGetIntegerv(GL_SAMPLE_COVERAGE_INVERT, &n);
+	EQUAL(n, 0);
+	ERROR(GL_NO_ERROR);
+}
+
 #define T(x) {#x, x}
 const test_case test_cases[] = {
 	T(init), T(link_basic), T(uniforms_reach_gxm), T(uniform_arrays), T(uniform_block), T(first_error_stays),
 	T(link_without_shaders), T(info_log_is_terminated), T(link_again), T(source_can_be_replaced),
 	T(delete_program_frees_all), T(bad_names), T(program_binary), T(package), T(bad_packages), T(detach), T(link_with_other_shader),
 	T(read_uniforms), T(buffer_names), T(texture_parameters), T(renderbuffer_parameters), T(precision),
-	T(es100_shaders), T(half_float_texture), T(own_mipmap_levels), T(unpack_alignment), {0}};
+	T(es100_shaders), T(half_float_texture), T(own_mipmap_levels), T(unpack_alignment), T(sample_coverage), {0}};
