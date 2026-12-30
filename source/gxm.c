@@ -650,9 +650,7 @@ void scene_reset(void) {
 			// If the depthbuffer is dirty, we re-gen it
 			if (!(active_write_fb->depthbuffer_state & DEPTHBUFFER_READY)) {
 				init_depth_stencil_buffer(active_write_fb->width, active_write_fb->height, &active_write_fb->depthbuffer, active_write_fb->depthbuffer_state & DEPTHBUFFER_WANTS_STENCIL, VGL_FRAMEBUFFER_MSAA(active_write_fb));
-#ifndef STORE_DEPTH_STENCIL
 				vglDepthStencilSurfaceSetForceStoreLoadMode(&active_write_fb->depthbuffer, active_write_fb->depthbuffer_state & DEPTHBUFFER_WANTS_STORE, active_write_fb->depthbuffer_state & DEPTHBUFFER_WANTS_LOAD);
-#endif
 				active_write_fb->depthbuffer_state |= DEPTHBUFFER_READY;
 			}
 

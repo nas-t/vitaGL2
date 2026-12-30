@@ -241,7 +241,7 @@ inline __attribute__((always_inline)) void glGenFramebuffers(GLsizei n, GLuint *
 #ifdef HAVE_ACCURATE_MSAA
 			framebuffers[i].msaa_mode = SCE_GXM_MULTISAMPLE_NONE;
 #endif
-			framebuffers[i].depthbuffer_state = DEPTHBUFFER_MISSING;
+			framebuffers[i].depthbuffer_state = DEPTHBUFFER_DEFAULT;
 			framebuffers[i].target = NULL;
 			framebuffers[i].tex = NULL;
 		}

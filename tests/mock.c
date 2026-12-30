@@ -164,7 +164,12 @@ int sceGxmDestroyRenderTarget(SceGxmRenderTarget *t) {
 	return 0;
 }
 /* The GPU of the tests is done with a scene as soon as it ends */
-int sceGxmBeginScene(SceGxmContext *c, unsigned int flags, const SceGxmRenderTarget *t, const SceGxmValidRegion *r, SceGxmSyncObject *v, SceGxmSyncObject *f, const SceGxmColorSurface *s, const SceGxmDepthStencilSurface *d) { event('B'); return 0; }
+int sceGxmBeginScene(SceGxmContext *c, unsigned int flags, const SceGxmRenderTarget *t, const SceGxmValidRegion *r, SceGxmSyncObject *v, SceGxmSyncObject *f, const SceGxmColorSurface *s, const SceGxmDepthStencilSurface *d) {
+	event('B');
+	test_gxm.depth_store = d && *(const uint32_t *)d & 4;
+	test_gxm.depth_load = d && *(const uint32_t *)d & 2;
+	return 0;
+}
 int sceGxmEndScene(SceGxmContext *c, const SceGxmNotification *v, const SceGxmNotification *f) {
 	event('E');
 	if (f) *f->address = f->value;

@@ -474,10 +474,38 @@ static void direct_drawing(void) {
 	glDeleteTextures(1, &t);
 }
 
+static void depths_of_framebuffers(void) {
+	start();
+	GLuint p = program(), b = buffer(96), t[2], f[2];
+	glUseProgram(p);
+	point_to(b);
+	glGenFramebuffers(2, f);
+	for (int i = 0; i < 2; i++) {
+		t[i] = texture(64);
+		glBindFramebuffer(GL_FRAMEBUFFER, f[i]);
+		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t[i], 0);
+	}
+	vglSetFramebufferStoreLoadMode(f[1], GL_TRUE, GL_FALSE); /* before there is a depth buffer */
+	draw();
+	EQUAL(test_gxm.depth_store, 1);
+	EQUAL(test_gxm.depth_load, 0);
+	int events = test_gxm.events;
+	vglSetFramebufferStoreLoadMode(f[1], GL_TRUE, GL_TRUE); /* ends it */
+	draw();
+	CHECK(test_gxm.events > events);
+	EQUAL(test_gxm.depth_load, 1);
+	glBindFramebuffer(GL_FRAMEBUFFER, f[0]);
+	draw();
+	ERROR(GL_NO_ERROR);
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+	glDeleteFramebuffers(2, f);
+	glDeleteTextures(2, t);
+}
+
 #define T(x) {#x, x}
 const test_case memory_cases[] = {
 	T(heap_realloc), T(many_deletions), T(deletion_of_nothing), T(many_render_targets), T(framebuffer_deleted_twice),
 	T(waits_for_display_buffers), T(display_buffer_count), T(unmapped_buffer_stays_in_use), T(mapped_for_writing), T(buffer_without_memory),
 	T(deleted_buffer_in_vertex_array), T(deleted_vertex_array_lets_go), T(buffer_deleted_twice), T(read_after_other_scene), T(mipmaps_of_rendered_texture),
 	T(mipmaps_of_drawn_texture), T(deletion_waits_for_transfer), T(program_deleted_in_scene), T(program_replaced_in_scene),
-	T(queries), T(new_resolution), T(framebuffer_in_display_buffer), T(direct_drawing), {0}};
+	T(queries), T(new_resolution), T(framebuffer_in_display_buffer), T(direct_drawing), T(depths_of_framebuffers), {0}};
