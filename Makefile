@@ -170,6 +170,10 @@ ifeq ($(HAVE_VERTEX_LAYOUT_CACHE),1)
 CFLAGS += -DHAVE_VERTEX_LAYOUT_CACHE
 endif
 
+ifeq ($(HAVE_TIMING),1)
+CFLAGS += -DHAVE_TIMING
+endif
+
 ifeq ($(HAVE_CALL_LOG),1)
 CFLAGS += -DHAVE_CALL_LOG -finstrument-functions
 endif

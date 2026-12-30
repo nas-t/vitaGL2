@@ -29,6 +29,8 @@
 #define _BACKEND_H_
 
 #include <psp2/gxm.h>
+#include <psp2/kernel/processmgr.h>
+#include "vitaGL.h"
 
 extern SceGxmContext *gxm_context; // sceGxm context instance
 extern SceGxmShaderPatcher *gxm_shader_patcher; // sceGxmShaderPatcher shader patcher instance
@@ -148,14 +150,29 @@ BACKEND_CALL void backend_set_viewport(float xOffset, float xScale, float yOffse
 	vglSetViewport(gxm_context, xOffset, xScale, yOffset, yScale, zOffset, zScale);
 }
 
+/* ---- Where the time goes, see vglGetCallTimes ---- */
+
+#ifdef HAVE_TIMING
+extern vglCallTime vgl_call_times[VGL_TIME_NUM];
+#define BACKEND_TIMED(what, call) ({ \
+	const uint32_t start_ = sceKernelGetProcessTimeLow(); \
+	const int result_ = (call); \
+	vgl_call_times[what].us += sceKernelGetProcessTimeLow() - start_; \
+	vgl_call_times[what].calls++; \
+	result_; \
+})
+#else
+#define BACKEND_TIMED(what, call) (call)
+#endif
+
 /* ---- Programs and resources for the next draws ---- */
 
 BACKEND_CALL int backend_reserve_fragment_default_uniforms(void **uniformBuffer) {
-	return sceGxmReserveFragmentDefaultUniformBuffer(gxm_context, uniformBuffer);
+	return BACKEND_TIMED(VGL_TIME_FRAGMENT_UNIFORMS, sceGxmReserveFragmentDefaultUniformBuffer(gxm_context, uniformBuffer));
 }
 
 BACKEND_CALL int backend_reserve_vertex_default_uniforms(void **uniformBuffer) {
-	return sceGxmReserveVertexDefaultUniformBuffer(gxm_context, uniformBuffer);
+	return BACKEND_TIMED(VGL_TIME_VERTEX_UNIFORMS, sceGxmReserveVertexDefaultUniformBuffer(gxm_context, uniformBuffer));
 }
 
 BACKEND_CALL void backend_set_fragment_program(const SceGxmFragmentProgram *fragmentProgram) {
@@ -201,15 +218,15 @@ BACKEND_CALL int backend_set_visibility_buffer(void *bufferBase, unsigned int st
 /* ---- Draws ---- */
 
 BACKEND_CALL int backend_draw(SceGxmPrimitiveType primType, SceGxmIndexFormat indexType, const void *indexData, unsigned int indexCount) {
-	return sceGxmDraw(gxm_context, primType, indexType, indexData, indexCount);
+	return BACKEND_TIMED(VGL_TIME_DRAW, sceGxmDraw(gxm_context, primType, indexType, indexData, indexCount));
 }
 
 BACKEND_CALL int backend_draw_instanced(SceGxmPrimitiveType primType, SceGxmIndexFormat indexType, const void *indexData, unsigned int indexCount, unsigned int indexWrap) {
-	return sceGxmDrawInstanced(gxm_context, primType, indexType, indexData, indexCount, indexWrap);
+	return BACKEND_TIMED(VGL_TIME_DRAW, sceGxmDrawInstanced(gxm_context, primType, indexType, indexData, indexCount, indexWrap));
 }
 
 BACKEND_CALL int backend_draw_precomputed(const SceGxmPrecomputedDraw *precomputedDraw) {
-	return sceGxmDrawPrecomputed(gxm_context, precomputedDraw);
+	return BACKEND_TIMED(VGL_TIME_DRAW, sceGxmDrawPrecomputed(gxm_context, precomputedDraw));
 }
 
 BACKEND_CALL unsigned int backend_get_precomputed_draw_size(const SceGxmVertexProgram *vertexProgram) {
@@ -393,7 +410,7 @@ BACKEND_CALL volatile unsigned int *backend_get_notification_region(void) {
 }
 
 BACKEND_CALL int backend_notification_wait(const SceGxmNotification *notification) {
-	return sceGxmNotificationWait(notification);
+	return BACKEND_TIMED(VGL_TIME_WAIT_GPU, sceGxmNotificationWait(notification));
 }
 
 /* ---- Diagnostics ---- */

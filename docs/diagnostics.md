@@ -40,3 +40,17 @@ release. An application that uses `-finstrument-functions` itself cannot be link
 ## Log
 
 With `LOG_ERRORS=1` the library logs its errors to the console. `vglSetLogCallback(to_file)` sends them to your function instead.
+
+## Time
+
+With `HAVE_TIMING=1` the library measures itself:
+
+    vglCallTime times[VGL_TIME_NUM];
+    vglGetCallTimes(times); // calls of sceGxm since the last time, and the microseconds the CPU spent in them
+
+    vglTraceScenes(GL_TRUE);  // from now on the GPU does one scene after the other
+    vglTagScene(number);      // a mark of your own for the scene of the next draw
+    const vglSceneTime *scenes = vglGetSceneTimes(&count); // size, draws, microseconds and mark of each scene
+
+Tracing is much slower than ordinary drawing, but it shows which pass costs how much. With `glFlush` before a draw that draw gets a
+scene of its own; this adds the time to load and store the picture. Without the flag the functions exist and return nothing.

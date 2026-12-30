@@ -39,6 +39,7 @@ __attribute__((naked)) void sceGxmSetViewport_sfp(SceGxmContext *context, float 
 }
 #endif
 
+#define TRACED_SCENES_NUM 512 // Maximum amount of scenes of vglTraceScenes
 
 // FIXME: Since we use our own default uniform buffers circular pool, fragment and vertex buffer rings can likely be reduced in size
 uint32_t gxm_param_buf_size = SCE_GXM_DEFAULT_PARAMETER_BUFFER_SIZE; // Param buffer size for sceGxm
@@ -212,7 +213,7 @@ render_target *get_free_render_target(int w, int h, SceGxmMultisampleMode sample
 			r = &rt_list[i];
 		}
 	}
-	sceGxmFinish(gxm_context);
+	wait_for_gpu();
 	sceGxmDestroyRenderTarget(r->rt);
 	r->max_refs = w > MAX_SHARED_RT_SIZE ? 1 : MAX_SCENES_PER_FRAME;
 	int res = setup_render_target(&r->rt, w, h, r->max_refs, samples);
@@ -522,10 +523,34 @@ void start_shader_patcher(void) {
 #endif
 }
 
+#ifdef HAVE_TIMING
+vglCallTime vgl_call_times[VGL_TIME_NUM];
+
+static GLboolean trace_scenes = GL_FALSE;
+static vglSceneTime traced_scenes[TRACED_SCENES_NUM];
+static GLint traced_scenes_num = 0;
+static vglSceneTime open_scene; // What is known about it so far
+static uint32_t open_scene_draws; // Draws before it
+#endif
+
 static inline __attribute__((always_inline)) void scene_end(void) {
 	// Ends current gxm scene
 	query_fence.value++;
-	sceGxmEndScene(gxm_context, NULL, &query_fence);
+#ifdef HAVE_TIMING
+	const uint32_t end = sceKernelGetProcessTimeLow();
+#endif
+	(void)BACKEND_TIMED(VGL_TIME_END_SCENE, sceGxmEndScene(gxm_context, NULL, &query_fence));
+#ifdef HAVE_TIMING
+	if (trace_scenes) {
+		// The GPU does one scene after the other, so this is the time of this one
+		wait_for_gpu();
+		if (traced_scenes_num < TRACED_SCENES_NUM) {
+			open_scene.us = sceKernelGetProcessTimeLow() - end;
+			open_scene.draws = vgl_call_times[VGL_TIME_DRAW].calls - open_scene_draws;
+			traced_scenes[traced_scenes_num++] = open_scene;
+		}
+	}
+#endif
 #ifndef HAVE_GAME_OS
 	if (system_app_mode && vsync_interval) {
 		sceDisplayWaitVblankStartMulti(vsync_interval);
@@ -613,6 +638,12 @@ void scene_reset(void) {
 #endif
 		// Starting drawing scene
 		is_rendering_display = !active_write_fb;
+#ifdef HAVE_TIMING
+		open_scene.width = active_write_fb ? active_write_fb->width : DISPLAY_WIDTH;
+		open_scene.height = active_write_fb ? active_write_fb->height : DISPLAY_HEIGHT;
+		open_scene.tag = 0;
+		open_scene_draws = vgl_call_times[VGL_TIME_DRAW].calls;
+#endif
 		if (is_rendering_display) { // Default framebuffer is used
 #ifndef HAVE_GAME_OS
 			if (system_app_mode) {
@@ -621,11 +652,11 @@ void scene_reset(void) {
 				gxm_back_buffer_index = (shared_fb_info.index + 1) % 2;
 			}
 #endif
-			int r = sceGxmBeginScene(gxm_context, 0, gxm_render_target,
+			int r = BACKEND_TIMED(VGL_TIME_BEGIN_SCENE, sceGxmBeginScene(gxm_context, 0, gxm_render_target,
 				NULL, NULL,
 				gxm_sync_objects[gxm_back_buffer_index],
 				&gxm_color_surfaces[gxm_back_buffer_index],
-				&gxm_depth_stencil_surface);
+				&gxm_depth_stencil_surface));
 #ifdef LOG_ERRORS
 			if (r) {
 				vgl_log("%s:%d Scene reset failed due to sceGxmBeginScene erroring (%s) on display.\n", __FILE__, __LINE__, get_gxm_error_literal(r));
@@ -684,9 +715,9 @@ void scene_reset(void) {
 #ifdef RECYCLE_RENDERTARGETS
 			fbo_rt->last_frame = vgl_framecount;
 #endif
-			int r = sceGxmBeginScene(gxm_context, 0, fbo_rt->rt, NULL, NULL, active_write_fb == display_fb ? gxm_sync_objects[gxm_back_buffer_index] : NULL, &active_write_fb->colorbuffer, &active_write_fb->depthbuffer);
+			int r = BACKEND_TIMED(VGL_TIME_BEGIN_SCENE, sceGxmBeginScene(gxm_context, 0, fbo_rt->rt, NULL, NULL, active_write_fb == display_fb ? gxm_sync_objects[gxm_back_buffer_index] : NULL, &active_write_fb->colorbuffer, &active_write_fb->depthbuffer));
 #else
-			int r = sceGxmBeginScene(gxm_context, 0, active_write_fb->target, NULL, NULL, active_write_fb == display_fb ? gxm_sync_objects[gxm_back_buffer_index] : NULL, &active_write_fb->colorbuffer, &active_write_fb->depthbuffer);
+			int r = BACKEND_TIMED(VGL_TIME_BEGIN_SCENE, sceGxmBeginScene(gxm_context, 0, active_write_fb->target, NULL, NULL, active_write_fb == display_fb ? gxm_sync_objects[gxm_back_buffer_index] : NULL, &active_write_fb->colorbuffer, &active_write_fb->depthbuffer));
 #endif	
 #ifdef LOG_ERRORS
 			if (r) {
@@ -732,7 +763,7 @@ GLboolean is_scene_open(void) {
 }
 
 void wait_for_gpu(void) {
-	sceGxmFinish(gxm_context);
+	(void)BACKEND_TIMED(VGL_TIME_WAIT_GPU, (sceGxmFinish(gxm_context), 0));
 }
 
 void wait_for_transfers(void) {
@@ -750,7 +781,7 @@ void finish_rendering_to(texture *tex) {
 		needs_end_scene = GL_FALSE;
 		needs_scene_reset = GL_TRUE;
 	}
-	sceGxmFinish(gxm_context);
+	wait_for_gpu();
 	tex->target_frame = OBJ_NOT_USED;
 }
 
@@ -998,7 +1029,7 @@ void vglSwapBuffers(GLboolean has_commondialog) {
 	
 	// Perform resolution change if there's one pending
 	if (NEW_DISPLAY_WIDTH) {
-		sceGxmFinish(gxm_context);
+		wait_for_gpu();
 		if (!system_app_mode) {
 			sceGxmDisplayQueueFinish(); // Finished frames may still wait to be shown
 		}
@@ -1038,7 +1069,7 @@ void glFinish(void) {
 		needs_scene_reset = GL_TRUE;
 	}
 	scene_not_flushed = GL_FALSE;
-	sceGxmFinish(gxm_context);
+	wait_for_gpu();
 
 #ifdef HAVE_GC_ON_FINISH
 	drain_garbage_collector();
@@ -1081,4 +1112,45 @@ void vglSetupRenderTargetScenesNum(uint8_t size_main, uint8_t size_fbos) {
 #endif
 	gxm_display_rt_size = size_main;
 	gxm_fbo_rt_size = size_fbos;
+}
+
+void vglGetCallTimes(vglCallTime times[VGL_TIME_NUM]) {
+#ifdef HAVE_TIMING
+	static vglCallTime before[VGL_TIME_NUM];
+	for (int i = 0; i < VGL_TIME_NUM; i++) {
+		times[i].us = vgl_call_times[i].us - before[i].us;
+		times[i].calls = vgl_call_times[i].calls - before[i].calls;
+		before[i] = vgl_call_times[i];
+	}
+#else
+	vgl_memset(times, 0, VGL_TIME_NUM * sizeof(*times));
+#endif
+}
+
+void vglTraceScenes(GLboolean usage) {
+#ifdef HAVE_TIMING
+	THREAD_SAFE()
+
+	trace_scenes = usage;
+	traced_scenes_num = 0;
+#endif
+}
+
+void vglTagScene(uint64_t tag) {
+#ifdef HAVE_TIMING
+	THREAD_SAFE()
+
+	scene_reset(); // If the next draw begins a scene, the tag is for that one
+	open_scene.tag = tag;
+#endif
+}
+
+const vglSceneTime *vglGetSceneTimes(GLint *count) {
+#ifdef HAVE_TIMING
+	*count = traced_scenes_num;
+	return traced_scenes;
+#else
+	*count = 0;
+	return NULL;
+#endif
 }

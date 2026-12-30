@@ -526,10 +526,45 @@ static void depths_of_framebuffers(void) {
 	glDeleteTextures(2, t);
 }
 
+static void times_of_scenes(void) {
+	start();
+	GLuint p = program(), b = buffer(96);
+	glUseProgram(p);
+	point_to(b);
+	vglCallTime times[VGL_TIME_NUM];
+	vglGetCallTimes(times);
+	draw(); /* begins the scene, which draws the scissor test too */
+	vglGetCallTimes(times);
+	EQUAL(times[VGL_TIME_BEGIN_SCENE].calls, 1);
+	draw(), draw(), draw();
+	vglGetCallTimes(times);
+	EQUAL(times[VGL_TIME_DRAW].calls, 3);
+	vglGetCallTimes(times); /* only what is new */
+	EQUAL(times[VGL_TIME_DRAW].calls, 0);
+	glFlush();
+	vglTraceScenes(GL_TRUE);
+	vglTagScene(1), draw();
+	vglTagScene(0x200000003ull), draw();
+	glFlush();
+	vglTagScene(4), draw();
+	glFinish();
+	GLint n;
+	const vglSceneTime *s = vglGetSceneTimes(&n);
+	EQUAL(n, 2);
+	CHECK(s[0].tag == 0x200000003ull && s[1].tag == 4);
+	EQUAL(s[0].draws, s[1].draws + 1);
+	EQUAL(s[0].width, 960);
+	EQUAL(s[0].height, 544);
+	vglTraceScenes(GL_FALSE);
+	draw(), glFinish();
+	vglGetSceneTimes(&n);
+	EQUAL(n, 0);
+}
+
 #define T(x) {#x, x}
 const test_case memory_cases[] = {
 	T(heap_realloc), T(many_deletions), T(deletion_of_nothing), T(many_render_targets), T(framebuffer_deleted_twice),
 	T(waits_for_display_buffers), T(display_buffer_count), T(unmapped_buffer_stays_in_use), T(mapped_for_writing), T(buffer_without_memory),
 	T(deleted_buffer_in_vertex_array), T(deleted_vertex_array_lets_go), T(buffer_deleted_twice), T(read_after_other_scene), T(mipmaps_of_rendered_texture),
 	T(mipmaps_of_drawn_texture), T(deletion_waits_for_transfer), T(program_deleted_in_scene), T(program_replaced_in_scene),
-	T(queries), T(new_resolution), T(framebuffer_in_display_buffer), T(direct_drawing), T(depths_of_framebuffers), {0}};
+	T(queries), T(new_resolution), T(framebuffer_in_display_buffer), T(direct_drawing), T(depths_of_framebuffers), T(times_of_scenes), {0}};

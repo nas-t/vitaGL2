@@ -1203,6 +1203,38 @@ void vglPrintCalls(void (*out)(const char *line)); // The last calls and their e
 // comes from the thread that called the library. At most 1023 characters. NULL for the console
 void vglSetLogCallback(void (*out)(const char *line));
 
+// Where the time goes, only if the library was built with HAVE_TIMING=1, otherwise all is 0. See docs/diagnostics.md
+typedef enum {
+	VGL_TIME_BEGIN_SCENE,
+	VGL_TIME_END_SCENE,
+	VGL_TIME_VERTEX_UNIFORMS, // Both include waiting for the GPU if the ring buffer is full
+	VGL_TIME_FRAGMENT_UNIFORMS,
+	VGL_TIME_DRAW,
+	VGL_TIME_WAIT_GPU, // glFinish, reading back, and what else has to wait
+	VGL_TIME_NUM
+} vglTimedCall;
+
+typedef struct {
+	uint32_t us; // Microseconds of the CPU
+	uint32_t calls;
+} vglCallTime;
+
+// The calls of sceGxm since the last time this was called
+void vglGetCallTimes(vglCallTime times[VGL_TIME_NUM]);
+
+typedef struct {
+	uint16_t width, height; // Of the framebuffer
+	uint32_t draws;
+	uint32_t us; // Microseconds from its end until the GPU had finished it
+	uint64_t tag; // The last one of vglTagScene
+} vglSceneTime;
+
+// Lets the GPU do one scene after the other and notes the time of each, up to 512. This is much slower than usual. Each
+// call begins a new list
+void vglTraceScenes(GLboolean usage);
+void vglTagScene(uint64_t tag); // Marks the scene of the next draw, for example with the number of its program
+const vglSceneTime *vglGetSceneTimes(GLint *count); // The list, valid until the next vglTraceScenes
+
 typedef enum {
 	VGL_MEM_VRAM, // CDRAM
 	VGL_MEM_RAM, // USER_RW RAM
