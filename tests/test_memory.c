@@ -485,18 +485,33 @@ static void depths_of_framebuffers(void) {
 		glBindFramebuffer(GL_FRAMEBUFFER, f[i]);
 		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t[i], 0);
 	}
+	vglSetupRenderTargetScenesNum(1, 4);
+	vglSetFramebufferScenesNum(f[1], 2);
 	vglSetFramebufferStoreLoadMode(f[1], GL_TRUE, GL_FALSE); /* before there is a depth buffer */
 	draw();
+	EQUAL(test_gxm.scenes_per_frame, 2);
 	EQUAL(test_gxm.depth_store, 1);
 	EQUAL(test_gxm.depth_load, 0);
 	int events = test_gxm.events;
+	vglSetNextStoreLoadMode(f[1], GL_FALSE, GL_TRUE); /* the open scene goes on */
+	draw();
+	EQUAL(test_gxm.events, events);
+	glFlush();
+	EQUAL(test_gxm.depth_store, 0);
+	EQUAL(test_gxm.depth_load, 1);
+	events = test_gxm.events;
 	vglSetFramebufferStoreLoadMode(f[1], GL_TRUE, GL_TRUE); /* ends it */
 	draw();
 	CHECK(test_gxm.events > events);
-	EQUAL(test_gxm.depth_load, 1);
+	EQUAL(test_gxm.depth_store, 1);
 	glBindFramebuffer(GL_FRAMEBUFFER, f[0]);
 	draw();
+	EQUAL(test_gxm.scenes_per_frame, 4);
 	ERROR(GL_NO_ERROR);
+	vglSetFramebufferScenesNum(f[0], 9);
+	ERROR(GL_INVALID_VALUE);
+	vglSetFramebufferScenesNum(0, 2);
+	ERROR(GL_INVALID_OPERATION);
 	glBindFramebuffer(GL_FRAMEBUFFER, 0);
 	glDeleteFramebuffers(2, f);
 	glDeleteTextures(2, t);

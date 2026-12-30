@@ -1373,6 +1373,15 @@ void vglSetDisplayCallback(void (*cb)(void *framebuf));
 // Setup the fragment ring buffer size of sceGxm. Must be called before vglInit*. Default value: SCE_GXM_DEFAULT_FRAGMENT_RING_BUFFER_SIZE.
 void vglSetFragmentBufferSize(uint32_t size);
 
+// Scenes per frame for the render target of one framebuffer instead of the value of vglSetupRenderTargetScenesNum, up to 8;
+// 0 takes that value again. Each scene needs memory of the driver, so small framebuffers can do with fewer. Takes effect
+// when the render target is made: before the first draw into the framebuffer. Without effect with SHARED_RENDERTARGETS.
+void vglSetFramebufferScenesNum(GLuint id, uint8_t num);
+
+// Like vglSetFramebufferStoreLoadMode, but an open scene goes on as it began. For a first scene that needs no old depths,
+// or a last one whose depths nobody needs.
+void vglSetNextStoreLoadMode(GLuint id, GLboolean store, GLboolean load);
+
 // Sets force load/store modes for the underlying depthstencil surfaces for a given framebuffer. Ends its scene if one is open.
 // Default values: GL_FALSE, GL_FALSE, with STORE_DEPTH_STENCIL=1 GL_TRUE, GL_TRUE.
 void vglSetFramebufferStoreLoadMode(GLuint id, GLboolean store, GLboolean load);

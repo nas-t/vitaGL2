@@ -839,6 +839,34 @@ static void scene_direct(void) {
 	glUseProgram(color.id);
 }
 
+// Which scenes of a framebuffer keep the depths of the one before
+static void scene_depths(void) {
+	GLuint t = texture(GL_NEAREST, GL_CLAMP_TO_EDGE), f;
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 64, 64, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+	glGenFramebuffers(1, &f);
+	glBindFramebuffer(GL_FRAMEBUFFER, f);
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t, 0);
+	vglSetFramebufferScenesNum(f, 4);
+	vglSetFramebufferStoreLoadMode(f, GL_TRUE, GL_TRUE); // Before the first draw
+	glViewport(0, 0, 64, 64);
+	glEnable(GL_DEPTH_TEST);
+	uint8_t kept[4], lost[4];
+	for (int i = 0; i < 2; i++) {
+		glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+		rect(-1, -1, 1, 1, -0.5f, 0, 1, 0, 1);
+		if (i) vglSetNextStoreLoadMode(f, GL_TRUE, GL_FALSE);
+		glFlush();
+		rect(-1, -1, 1, 1, 0.5f, 1, 0, 0, 1); // Behind it
+		glReadPixels(32, 32, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, i ? lost : kept);
+	}
+	glDisable(GL_DEPTH_TEST);
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+	glDeleteFramebuffers(1, &f);
+	glDeleteTextures(1, &t);
+	next_cell(), full(kept[0] / 255.0f, kept[1] / 255.0f, 0, 1), expect("depths of the last scene", 0, 255, 0, 2);
+	next_cell(), full(lost[0] / 255.0f, lost[1] / 255.0f, 0, 1), expect("without them", 255, 0, 0, 2);
+}
+
 static int red_or_green(int size) { // 1 red, 2 green, 0 anything else
 	uint8_t c[4] = {0};
 	glReadPixels(size / 2, size / 2, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, c);
@@ -2179,6 +2207,7 @@ int main(void) {
 	SCENE(package);
 	SCENE(lifetime);
 	SCENE(direct);
+	SCENE(depths);
 	SCENE(multisample);
 	SCENE(constant);
 	SCENE(sources2);

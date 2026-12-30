@@ -597,6 +597,8 @@ typedef struct {
 	GLuint tex_id[3]; // {2D, 1D, CUBE_MAP}
 } texture_unit;
 
+#define MAX_SCENES_PER_FRAME 8 // Maximum amount of scenes per frame allowed by sceGxm per render target
+
 enum {
 	DEPTHBUFFER_MISSING = 0x00,
 	DEPTHBUFFER_WANTS_STENCIL = 0x01,
@@ -624,6 +626,7 @@ typedef struct {
 	GLboolean active;
 	GLboolean is_float;
 	uint8_t depthbuffer_state;
+	uint8_t scenes_num; // Of the render target, 0 for the value of vglSetupRenderTargetScenesNum
 	SceGxmRenderTarget *target;
 	SceGxmColorSurface colorbuffer;
 	SceGxmDepthStencilSurface depthbuffer;

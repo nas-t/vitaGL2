@@ -39,7 +39,6 @@ __attribute__((naked)) void sceGxmSetViewport_sfp(SceGxmContext *context, float 
 }
 #endif
 
-#define MAX_SCENES_PER_FRAME 8 // Maximum amount of scenes per frame allowed by sceGxm per render target
 
 // FIXME: Since we use our own default uniform buffers circular pool, fragment and vertex buffer rings can likely be reduced in size
 uint32_t gxm_param_buf_size = SCE_GXM_DEFAULT_PARAMETER_BUFFER_SIZE; // Param buffer size for sceGxm
@@ -659,7 +658,7 @@ void scene_reset(void) {
 #ifdef HAVE_SHARED_RENDERTARGETS
 				active_write_fb->target = (SceGxmRenderTarget *)get_free_render_target(active_write_fb->width, active_write_fb->height, VGL_FRAMEBUFFER_MSAA(active_write_fb));
 #else
-				int r = setup_render_target(&active_write_fb->target, active_write_fb->width, active_write_fb->height, gxm_fbo_rt_size, VGL_FRAMEBUFFER_MSAA(active_write_fb));
+				int r = setup_render_target(&active_write_fb->target, active_write_fb->width, active_write_fb->height, active_write_fb->scenes_num ? active_write_fb->scenes_num : gxm_fbo_rt_size, VGL_FRAMEBUFFER_MSAA(active_write_fb));
 #ifdef LOG_ERRORS
 				if (r) {
 					vgl_log("%s:%d Failed to create a rendertarget of size %dx%d for framebuffer 0x%08X (%s).\n", __FILE__, __LINE__, active_write_fb->width, active_write_fb->height, active_write_fb, get_gxm_error_literal(r));

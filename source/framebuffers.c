@@ -242,6 +242,7 @@ inline __attribute__((always_inline)) void glGenFramebuffers(GLsizei n, GLuint *
 			framebuffers[i].msaa_mode = SCE_GXM_MULTISAMPLE_NONE;
 #endif
 			framebuffers[i].depthbuffer_state = DEPTHBUFFER_DEFAULT;
+			framebuffers[i].scenes_num = 0;
 			framebuffers[i].target = NULL;
 			framebuffers[i].tex = NULL;
 		}
@@ -1139,28 +1140,43 @@ void vglTexImageDepthBuffer(GLenum target) {
 	}
 }
 
+void vglSetFramebufferScenesNum(GLuint id, uint8_t num) {
+	THREAD_SAFE()
+
+	framebuffer *fb = (framebuffer *)id;
+#ifndef SKIP_ERROR_HANDLING
+	if (!fb) {
+		SET_GL_ERROR(GL_INVALID_OPERATION)
+	} else if (num > MAX_SCENES_PER_FRAME) {
+		SET_GL_ERROR_WITH_VALUE(GL_INVALID_VALUE, num)
+	}
+#endif
+	fb->scenes_num = num;
+}
+
+void vglSetNextStoreLoadMode(GLuint id, GLboolean store, GLboolean load) {
+	THREAD_SAFE()
+
+	framebuffer *fb = (framebuffer *)id;
+	if (fb) {
+		vglDepthStencilSurfaceSetForceStoreLoadMode(&fb->depthbuffer, store, load);
+		fb->depthbuffer_state &= ~(DEPTHBUFFER_WANTS_STORE | DEPTHBUFFER_WANTS_LOAD);
+		fb->depthbuffer_state |= (store ? DEPTHBUFFER_WANTS_STORE : 0) | (load ? DEPTHBUFFER_WANTS_LOAD : 0);
+	} else {
+		vglDepthStencilSurfaceSetForceStoreLoadMode(&gxm_depth_stencil_surface, store, load);
+	}
+}
+
 void vglSetFramebufferStoreLoadMode(GLuint id, GLboolean store, GLboolean load) {
 	THREAD_SAFE()
 	
+	vglSetNextStoreLoadMode(id, store, load);
 	if (id) {
 		framebuffer *fb = (framebuffer *)id;
-		SceGxmDepthStencilSurface *surf = &fb->depthbuffer;
-		vglDepthStencilSurfaceSetForceStoreLoadMode(surf, store, load);
-		if (store) {
-			fb->depthbuffer_state |= DEPTHBUFFER_WANTS_STORE;
-		} else {
-			fb->depthbuffer_state &= ~DEPTHBUFFER_WANTS_STORE;
-		}
-		if (load) {
-			fb->depthbuffer_state |= DEPTHBUFFER_WANTS_LOAD;
-		} else {
-			fb->depthbuffer_state &= ~DEPTHBUFFER_WANTS_LOAD;
-		}
 		if (fb == active_write_fb || fb == in_use_framebuffer) {
 			dirty_framebuffer = GL_TRUE;
 		}
 	} else {
-		vglDepthStencilSurfaceSetForceStoreLoadMode(&gxm_depth_stencil_surface, store, load);
 		if (!active_write_fb || !in_use_framebuffer) {
 			dirty_framebuffer = GL_TRUE;
 		}

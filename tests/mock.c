@@ -155,6 +155,7 @@ int sceGxmCreateRenderTarget(const SceGxmRenderTargetParams *p, SceGxmRenderTarg
 	*t = LIVE;
 	*out = (SceGxmRenderTarget *)t;
 	test_gxm.render_targets++;
+	test_gxm.scenes_per_frame = p->scenesPerFrame;
 	return 0;
 }
 int sceGxmDestroyRenderTarget(SceGxmRenderTarget *t) {
