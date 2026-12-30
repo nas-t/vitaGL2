@@ -33,7 +33,7 @@ In order to build vitaGL use the following command: `make install`.
 ### Debug Flags
 | Flag | Description |
 | --- | --- |
-|`LOG_ERRORS=1`| Errors will be logged with sceClibPrintf.|
+|`LOG_ERRORS=1`| Errors will be logged with sceClibPrintf, or with the function given to `vglSetLogCallback`.|
 |`HAVE_CALL_LOG=1`| Records the last calls and their errors for `vglPrintCalls`, see [docs/diagnostics.md](docs/diagnostics.md). Makes every call slower.|
 |`HAVE_PROFILING=1`| Enables lightweighted profiler for CPU time spent in draw calls.|
 |`HAVE_DEBUGGER=1`| Enables lightweighted on screen debugger interface.|

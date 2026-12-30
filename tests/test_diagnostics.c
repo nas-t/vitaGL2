@@ -71,5 +71,16 @@ static void calls(void) {
 	EQUAL(lines, 255);
 }
 
+static void log_callback(void) {
+	vglInit(0x800000);
+	vglSetLogCallback(keep);
+	glEnable(0x12345);
+	EQUAL(lines, 1);
+	CHECK(strstr(text, "glEnable") && !strstr(text, "\n\n"));
+	vglSetLogCallback(NULL);
+	glEnable(0x12345);
+	EQUAL(lines, 1);
+}
+
 #define T(x) {#x, x}
-const test_case diagnostic_cases[] = {T(capabilities), T(state), T(calls), {0}};
+const test_case diagnostic_cases[] = {T(capabilities), T(state), T(calls), T(log_callback), {0}};

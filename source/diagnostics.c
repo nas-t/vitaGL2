@@ -219,6 +219,23 @@ NO_LOG void log_call_error(GLenum error) {
 }
 #endif
 
+#ifdef LOG_ERRORS
+void (*vgl_log_out)(const char *line) = NULL;
+
+void vgl_log_to_callback(const char *format, ...) {
+	char text[1024];
+	va_list a;
+	va_start(a, format);
+	sceClibVsnprintf(text, sizeof(text), format, a);
+	va_end(a);
+	const size_t size = strlen(text);
+	if (size && text[size - 1] == '\n') {
+		text[size - 1] = 0;
+	}
+	vgl_log_out(text);
+}
+#endif
+
 /*
  * ------------------------------
  * - IMPLEMENTATION STARTS HERE -
@@ -287,6 +304,12 @@ void vglPrintState(void (*out)(const char *line)) {
 	for (int i = 0; i < VGL_MEM_EXTERNAL; i++) {
 		print(out, "Memory %s: %u of %u KB free", pools[i], vgl_mem_get_free_space(i) / 1024, vgl_mem_get_total_space(i) / 1024);
 	}
+}
+
+void vglSetLogCallback(void (*out)(const char *line)) {
+#ifdef LOG_ERRORS
+	vgl_log_out = out;
+#endif
 }
 
 void vglPrintCalls(void (*out)(const char *line)) {

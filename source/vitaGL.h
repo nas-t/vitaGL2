@@ -1199,6 +1199,10 @@ void vglPrintCapabilities(void (*out)(const char *line)); // All capabilities
 void vglPrintState(void (*out)(const char *line)); // State that matters for the next draw, and free memory
 void vglPrintCalls(void (*out)(const char *line)); // The last calls and their errors, only if the library was built with HAVE_CALL_LOG=1
 
+// What LOG_ERRORS=1 logs goes to the given function instead of the console. A message can have more than one line, and it
+// comes from the thread that called the library. At most 1023 characters. NULL for the console
+void vglSetLogCallback(void (*out)(const char *line));
+
 typedef enum {
 	VGL_MEM_VRAM, // CDRAM
 	VGL_MEM_RAM, // USER_RW RAM

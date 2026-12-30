@@ -31,7 +31,9 @@ extern "C" {
 // Debugging tool
 char *get_gxm_error_literal(uint32_t code);
 #ifdef LOG_ERRORS
-#define vgl_log sceClibPrintf
+extern void (*vgl_log_out)(const char *line); // See vglSetLogCallback
+void vgl_log_to_callback(const char *format, ...);
+#define vgl_log(...) (vgl_log_out ? vgl_log_to_callback(__VA_ARGS__) : (void)sceClibPrintf(__VA_ARGS__))
 #else
 #define vgl_log(...)
 #endif

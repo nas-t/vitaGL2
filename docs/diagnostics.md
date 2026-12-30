@@ -36,3 +36,7 @@ application with the frame number, how often a call was repeated, and the error 
 Not included: parameters (`LOG_ERRORS=1` prints the wrong ones), and calls from other threads than the first one that used the
 library. Some `vgl` functions appear as an address. This makes every call slower, so do not use it to measure speed or in a
 release. An application that uses `-finstrument-functions` itself cannot be linked with such a library.
+
+## Log
+
+With `LOG_ERRORS=1` the library logs its errors to the console. `vglSetLogCallback(to_file)` sends them to your function instead.
