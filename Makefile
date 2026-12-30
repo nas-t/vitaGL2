@@ -1,5 +1,5 @@
 TARGET          := libvitaGL
-SOURCES         := source source/utils source/utils/preprocessor
+SOURCES         := source source/utils
 
 CFILES   := $(foreach dir,$(SOURCES), $(wildcard $(dir)/*.c))
 CPPFILES := $(foreach dir,$(SOURCES), $(wildcard $(dir)/*.cpp))
@@ -15,6 +15,11 @@ AR      = $(PREFIX)-gcc-ar
 CFLAGS  = -g -Wl,-q -O3 -ffast-math -mtune=cortex-a9 -mfpu=neon -Wno-incompatible-pointer-types -Wno-stringop-overflow -mfp16-format=ieee \
 	-DVGL_GIT_HASH='"$(shell git rev-parse --short HEAD)"' -Isource
 ASFLAGS = $(CFLAGS)
+
+# Folder of vita-shaderc, if its headers are not installed in the SDK
+ifneq ($(VITA_SHADERC_DIR),)
+CXXFLAGS_SHADERC = -I$(VITA_SHADERC_DIR)/include
+endif
 
 ifeq ($(SOFTFP_ABI),1)
 CFLAGS += -mfloat-abi=softfp -DHAVE_SOFTFP_ABI
@@ -56,8 +61,9 @@ ifeq ($(NO_TILE_CLIPPER),1)
 CFLAGS += -DDISABLE_TILE_CLIPPER
 endif
 
-ifeq ($(HAVE_SHARK_LOG),1)
-CFLAGS += -DHAVE_SHARK_LOG
+# Without vita-shaderc: only GXPs and shader packages, no GLSL sources and no fixed function pipeline
+ifeq ($(NO_RUNTIME_COMPILER),1)
+CFLAGS += -DNO_RUNTIME_COMPILER
 endif
 
 ifeq ($(HAVE_CUSTOM_HEAP),1)
@@ -66,10 +72,6 @@ endif
 
 ifeq ($(HAVE_GLSL_TEXTURE_SIZE),1)
 CFLAGS += -DHAVE_GLSL_TEXTURE_SIZE
-endif
-
-ifeq ($(HAVE_GLSL_UBOS),1)
-CFLAGS += -DHAVE_GLSL_UBOS
 endif
 
 ifeq ($(HAVE_UNFLIPPED_FBOS),1)
@@ -260,14 +262,6 @@ ifeq ($(DEBUG_THREAD_SAFENESS),1)
 CFLAGS += -DDEBUG_THREAD_SAFENESS
 endif
 
-ifeq ($(DEBUG_GLSL_TRANSLATOR),1)
-CFLAGS += -DDEBUG_GLSL_TRANSLATOR
-endif
-
-ifeq ($(DEBUG_GLSL_PREPROCESSOR),1)
-CFLAGS += -DDEBUG_GLSL_PREPROCESSOR
-endif
-
 ifeq ($(HAVE_CPU_TRACER),1)
 CFLAGS += -DHAVE_CPU_TRACER
 endif
@@ -288,9 +282,7 @@ ifeq ($(ENABLE_LEGACY_PIPELINE),1)
 CFLAGS += -DENABLE_LEGACY_PIPELINE
 endif
 
-
-
-CXXFLAGS  = $(CFLAGS) -fexceptions -std=gnu++11 -Wno-write-strings
+CXXFLAGS  = $(CFLAGS) $(CXXFLAGS_SHADERC) -fexceptions -std=gnu++17 -Wno-write-strings
 
 all: $(TARGET).a
 

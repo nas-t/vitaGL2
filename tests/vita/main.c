@@ -32,11 +32,13 @@ typedef struct { GLuint id; GLint mvp, image, tint; } prog;
 
 static prog color, tex, cube, uniforms, heavy, discarding;
 static const float identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+int _newlib_heap_size_user = 160 * 1024 * 1024; // The compiler for shaders needs up to 31 MB
 static uint8_t pixels[WIDTH * HEIGHT * 4];
 static int cell, checks, wrong;
 static int samples; // Of multisampling: 0, 2 or 4
 static struct { const char *name; int cell, r, g, b, tolerance; } expected[COLUMNS * 8];
 static int expected_num;
+static char only[256]; // Scenes to run, empty: everything
 static unsigned seed = 1;
 
 static unsigned chance(unsigned n) { return (seed = seed * 1103515245 + 12345) / 65536 % n; }
@@ -105,6 +107,7 @@ static prog program(const char *name) {
 
 static void next_cell(void) {
 	cell++;
+	if (only[0]) say("cell %d, %u ms\n", cell, (unsigned)sceKernelGetProcessTimeLow() / 1000);
 	glViewport(cell % COLUMNS * CELL_W + 2, cell / COLUMNS * CELL_H + 2, CELL_W - 4, CELL_H - 4);
 }
 
@@ -1319,8 +1322,485 @@ static void stress_constant(int n) { // A color for every draw that was never th
 }
 #endif
 
+/* ---- shaders made at run time ---- */
+
+// One quad with glBegin.
+static void quad(float r, float g, float b, float a, float z) {
+	glBegin(GL_QUADS);
+	for (int i = 0; i < 4; i++) {
+		int right = i == 1 || i == 2, top = i >= 2;
+		glNormal3f(0, 0, 1);
+		glColor4f(r, g, b, a);
+		glTexCoord2f(right, top);
+		glVertex3f(right ? 1 : -1, top ? 1 : -1, z);
+	}
+	glEnd();
+}
+
+static void plain_matrices(void) {
+	glMatrixMode(GL_TEXTURE);
+	glLoadIdentity();
+	glMatrixMode(GL_PROJECTION);
+	glLoadIdentity();
+	glMatrixMode(GL_MODELVIEW);
+	glLoadIdentity();
+}
+
+// The fixed function pipeline without lights
+static void scene_fixed(void) {
+	static const struct { const char *name; GLenum mode; int r, g, b; } modes[] = { // Texture (1, 0.5, 0, 0.5), color (0.5, 1, 1, 1), constant (0, 0, 1, 1)
+		{"GL_MODULATE", GL_MODULATE, 128, 128, 0}, {"GL_DECAL", GL_DECAL, 191, 191, 128}, {"GL_BLEND", GL_BLEND, 0, 128, 255},
+		{"GL_ADD", GL_ADD, 255, 255, 255}, {"GL_REPLACE", GL_REPLACE, 255, 128, 0}};
+	static const struct { const char *name; GLenum func; int r, g, b; } combiners[] = { // Texture and color as above
+		{"combine replace", GL_REPLACE, 255, 128, 0}, {"combine modulate", GL_MODULATE, 128, 128, 0}, {"combine add", GL_ADD, 255, 255, 255},
+		{"combine add signed", GL_ADD_SIGNED, 255, 255, 128}, {"combine subtract", GL_SUBTRACT, 128, 0, 0}, {"combine interpolate", GL_INTERPOLATE, 191, 191, 128}};
+	static const struct { const char *name; GLenum func; int seen; } alphas[] = {{"GL_NEVER", GL_NEVER, 0}, {"GL_LESS", GL_LESS, 1}, {"GL_EQUAL", GL_EQUAL, 0},
+		{"GL_LEQUAL", GL_LEQUAL, 1}, {"GL_GREATER", GL_GREATER, 0}, {"GL_NOTEQUAL", GL_NOTEQUAL, 1}, {"GL_GEQUAL", GL_GEQUAL, 0}, {"GL_ALWAYS", GL_ALWAYS, 1}};
+	glUseProgram(0);
+	glDisableVertexAttribArray(0);
+	glDisableVertexAttribArray(1);
+	plain_matrices();
+	next_cell(), quad(1, 0.5f, 0.25f, 1, 0), expect("glBegin", 255, 128, 64, 2);
+	next_cell();
+	glRotatef(90, 0, 0, 1);
+	glScalef(0.5f, 1, 1); // Wide, not high
+	glTranslatef(0.5f, 0, 0);
+	quad(0, 1, 0, 1, 0), expect("matrices of the fixed function pipeline", 0, 255, 0, 2);
+	glLoadIdentity();
+	next_cell();
+	glMatrixMode(GL_PROJECTION);
+	glFrustum(-1, 1, -1, 1, 1, 10);
+	glMatrixMode(GL_MODELVIEW);
+	glTranslatef(0, 0, -2);
+	glRotatef(30, 1, 1, 0);
+	quad(0.5f, 0.5f, 1, 1, 0), expect("glFrustum", 128, 128, 255, 2);
+	plain_matrices();
+
+	GLuint t = texture(GL_NEAREST, GL_CLAMP_TO_EDGE);
+	fill(pixels, 64, 255, 128, 0, 128);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 8, 8, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+	static float blue[4] = {0, 0, 1, 1};
+	glEnable(GL_TEXTURE_2D);
+	glTexEnvfv(GL_TEXTURE_ENV, GL_TEXTURE_ENV_COLOR, blue);
+	for (int i = 0; i < 5; i++) {
+		glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, modes[i].mode);
+		next_cell(), quad(0.5f, 1, 1, 1, 0), expect(modes[i].name, modes[i].r, modes[i].g, modes[i].b, 3);
+	}
+	glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_COMBINE);
+	glTexEnvi(GL_TEXTURE_ENV, GL_SRC0_RGB, GL_TEXTURE);
+	glTexEnvi(GL_TEXTURE_ENV, GL_SRC1_RGB, GL_PRIMARY_COLOR);
+	glTexEnvi(GL_TEXTURE_ENV, GL_SRC2_RGB, GL_TEXTURE);
+	glTexEnvi(GL_TEXTURE_ENV, GL_OPERAND2_RGB, GL_SRC_ALPHA);
+	for (int i = 0; i < 6; i++) {
+		glTexEnvi(GL_TEXTURE_ENV, GL_COMBINE_RGB, combiners[i].func);
+		next_cell(), quad(0.5f, 1, 1, 1, 0), expect(combiners[i].name, combiners[i].r, combiners[i].g, combiners[i].b, 3);
+	}
+	glTexEnvi(GL_TEXTURE_ENV, GL_COMBINE_RGB, GL_MODULATE);
+	glTexEnvi(GL_TEXTURE_ENV, GL_OPERAND0_RGB, GL_ONE_MINUS_SRC_COLOR);
+	next_cell(), quad(0.5f, 1, 1, 1, 0), expect("one minus texture", 0, 127, 255, 3);
+	glTexEnvi(GL_TEXTURE_ENV, GL_OPERAND0_RGB, GL_SRC_COLOR);
+	glTexEnvi(GL_TEXTURE_ENV, GL_SRC1_RGB, GL_CONSTANT);
+	next_cell(), quad(0.5f, 1, 1, 1, 0), expect("constant color", 0, 0, 0, 3);
+	glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+
+	// Left half red, right half green: the texture matrix moves it
+	for (int i = 0; i < 64; i++) fill(pixels + i * 4, 1, i % 8 < 4 ? 255 : 0, i % 8 < 4 ? 0 : 255, 0, 255);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 8, 8, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+	glMatrixMode(GL_TEXTURE);
+	glTranslatef(-0.25f, 0, 0);
+	next_cell(), quad(1, 1, 1, 1, 0), expect("texture matrix", 255, 0, 0, 2);
+	glTranslatef(0.5f, 0, 0);
+	next_cell(), quad(1, 1, 1, 1, 0), expect("texture matrix", 0, 255, 0, 2);
+	plain_matrices();
+	// Two textures
+	GLuint second = texture(GL_NEAREST, GL_CLAMP_TO_EDGE);
+	fill(pixels, 64, 128, 128, 255, 255);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 8, 8, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+	glBindTexture(GL_TEXTURE_2D, t);
+	glActiveTexture(GL_TEXTURE1);
+	glBindTexture(GL_TEXTURE_2D, second);
+	glEnable(GL_TEXTURE_2D);
+	static const float corners[4][3] = {{-1, -1, 0}, {1, -1, 0}, {1, 1, 0}, {-1, 1, 0}}, coords[4][2] = {{0.7f, 0}, {1, 0}, {1, 1}, {0.7f, 1}};
+	glClientActiveTexture(GL_TEXTURE0);
+	glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+	glTexCoordPointer(2, GL_FLOAT, 0, coords);
+	glClientActiveTexture(GL_TEXTURE1);
+	glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+	glTexCoordPointer(2, GL_FLOAT, 0, coords);
+	glEnableClientState(GL_VERTEX_ARRAY);
+	glVertexPointer(3, GL_FLOAT, 0, corners);
+	glColor4f(1, 1, 1, 1);
+	next_cell(), glDrawArrays(GL_TRIANGLE_FAN, 0, 4), expect("two textures", 0, 128, 0, 3);
+	glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_ADD);
+	next_cell(), glDrawArrays(GL_TRIANGLE_FAN, 0, 4), expect("two textures, GL_ADD", 128, 255, 255, 3);
+	glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+	glDisable(GL_TEXTURE_2D);
+	glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+	glActiveTexture(GL_TEXTURE0);
+	glClientActiveTexture(GL_TEXTURE0);
+	glDisable(GL_TEXTURE_2D);
+	glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+	static const uint8_t colors[4][4] = {{255, 0, 0, 255}, {255, 0, 0, 255}, {0, 0, 255, 255}, {0, 0, 255, 255}};
+	glEnableClientState(GL_COLOR_ARRAY);
+	glColorPointer(4, GL_UNSIGNED_BYTE, 0, colors);
+	next_cell(), glDrawArrays(GL_TRIANGLE_FAN, 0, 4), expect("color array", 128, 0, 128, 8);
+	glDisableClientState(GL_COLOR_ARRAY);
+	glDisableClientState(GL_VERTEX_ARRAY);
+
+	glEnable(GL_ALPHA_TEST);
+	for (int i = 0; i < 8; i++) {
+		glAlphaFunc(alphas[i].func, 0.5f);
+		next_cell(), quad(1, 1, 0, 0.25f, 0), expect(alphas[i].name, 255 * alphas[i].seen, 255 * alphas[i].seen, 0, 2);
+	}
+	glDisable(GL_ALPHA_TEST);
+
+	glMatrixMode(GL_PROJECTION);
+	glFrustum(-1, 1, -1, 1, 1, 10);
+	glMatrixMode(GL_MODELVIEW);
+	static const float fog[4] = {0, 0, 1, 1};
+	glEnable(GL_FOG);
+	glFogfv(GL_FOG_COLOR, fog);
+	glFogf(GL_FOG_START, 1);
+	glFogf(GL_FOG_END, 5);
+	glFogf(GL_FOG_DENSITY, 0.25f);
+	static const GLint fogs[] = {GL_LINEAR, GL_EXP, GL_EXP2};
+	// vitaGL has always taken (z + w) / 2 in clip coordinates for the distance: 2.22 instead of 3
+	static const float seen[] = {0.694f, 0.447f, 0.639f};
+	glPushMatrix();
+	glTranslatef(0, 0, -3);
+	glScalef(4, 4, 1);
+	for (int i = 0; i < 3; i++) {
+		glFogi(GL_FOG_MODE, fogs[i]);
+		next_cell(), quad(1, 1, 0, 1, 0), expect("fog", 255 * seen[i], 255 * seen[i], 255 * (1 - seen[i]), 5);
+	}
+	glDisable(GL_FOG);
+	glPopMatrix();
+	plain_matrices();
+
+	static const double plane[4] = {1, 0, 0, -0.5}, other[4] = {1, 0, 0, 0.5};
+	glClipPlane(GL_CLIP_PLANE0, plane);
+	glEnable(GL_CLIP_PLANE0);
+	next_cell(), quad(1, 1, 1, 1, 0), expect("glClipPlane cuts", 0, 0, 0, 2);
+	glClipPlane(GL_CLIP_PLANE0, other);
+	next_cell(), quad(1, 1, 1, 1, 0), expect("glClipPlane keeps", 255, 255, 255, 2);
+	glDisable(GL_CLIP_PLANE0);
+	glPointSize(16);
+	next_cell();
+	glBegin(GL_POINTS);
+	glColor4f(0, 1, 1, 1);
+	glVertex3f(0, 0, 0);
+	glEnd();
+	expect("glPointSize", 0, 255, 255, 2);
+	glPointSize(1);
+	glDeleteTextures(1, &t);
+	glDeleteTextures(1, &second);
+	glUseProgram(color.id);
+}
+
+static void light(int n, float x, float y, float z, float w, float r, float g, float b) {
+	const float place[4] = {x, y, z, w}, strength[4] = {r, g, b, 1}, none[4] = {0, 0, 0, 1};
+	glLightfv(GL_LIGHT0 + n, GL_POSITION, place);
+	glLightfv(GL_LIGHT0 + n, GL_DIFFUSE, strength);
+	glLightfv(GL_LIGHT0 + n, GL_AMBIENT, none);
+	glLightfv(GL_LIGHT0 + n, GL_SPECULAR, none);
+	glEnable(GL_LIGHT0 + n);
+}
+
+// A part of a ball, so that every pixel has another normal
+static void ball(void) {
+	enum { N = 12 };
+	for (int j = 0; j < N; j++) {
+		glBegin(GL_TRIANGLE_STRIP);
+		for (int i = 0; i <= N; i++) {
+			for (int k = 0; k < 2; k++) {
+				float x = i * 1.4f / N - 0.7f, y = (j + 1 - k) * 1.4f / N - 0.7f, z = sqrtf(1.001f - x * x - y * y);
+				glNormal3f(x, y, z);
+				glColor4f(0.8f, 0.6f, 0.4f, 1);
+				glVertex3f(x * 1.3f, y * 1.3f, 0);
+			}
+		}
+		glEnd();
+	}
+}
+
+static void scene_lights(void) {
+	static const float none[4] = {0, 0, 0, 1}, half[4] = {0.5f, 0.5f, 0.5f, 1}, white[4] = {1, 1, 1, 1}, red[4] = {1, 0, 0, 1};
+	glUseProgram(0);
+	glDisableVertexAttribArray(0);
+	glDisableVertexAttribArray(1);
+	plain_matrices();
+	glEnable(GL_LIGHTING);
+	glMaterialfv(GL_FRONT_AND_BACK, GL_AMBIENT, white);
+	glMaterialfv(GL_FRONT_AND_BACK, GL_DIFFUSE, white);
+	glMaterialfv(GL_FRONT_AND_BACK, GL_SPECULAR, none);
+	glMaterialfv(GL_FRONT_AND_BACK, GL_EMISSION, none);
+	glLightModelfv(GL_LIGHT_MODEL_AMBIENT, half);
+	next_cell(), quad(1, 1, 1, 1, 0), expect("only the global ambient light", 128, 128, 128, 3);
+	glLightModelfv(GL_LIGHT_MODEL_AMBIENT, none);
+	glMaterialfv(GL_FRONT_AND_BACK, GL_EMISSION, red);
+	next_cell(), quad(1, 1, 1, 1, 0), expect("emission", 255, 0, 0, 3);
+	glMaterialfv(GL_FRONT_AND_BACK, GL_EMISSION, none);
+	light(0, 0, 0, 1, 0, 0, 1, 0);
+	next_cell(), quad(1, 1, 1, 1, 0), expect("light from the front", 0, 255, 0, 3);
+	light(0, 0.8660254f, 0, 0.5f, 0, 1, 1, 0);
+	next_cell(), quad(1, 1, 1, 1, 0), expect("light at 60 degrees", 128, 128, 0, 3);
+	light(0, 0, 0, -1, 0, 1, 1, 0);
+	next_cell(), quad(1, 1, 1, 1, 0), expect("light from behind", 0, 0, 0, 3);
+	light(0, 0, 0, 2, 1, 1, 1, 1);
+	static const float quarter = 0.25f, zero = 0;
+	glLightfv(GL_LIGHT0, GL_QUADRATIC_ATTENUATION, &quarter);
+	next_cell(), ball();
+	glLightfv(GL_LIGHT0, GL_QUADRATIC_ATTENUATION, &zero);
+	static const float strong[4] = {1, 1, 1, 1};
+	for (int phong = 0; phong < 2; phong++) {
+		glShadeModel(phong ? GL_PHONG_WIN : GL_SMOOTH);
+		glMaterialfv(GL_FRONT_AND_BACK, GL_SPECULAR, white);
+		glMaterialf(GL_FRONT_AND_BACK, GL_SHININESS, 20);
+		light(0, 0.5f, 0.5f, 0.7f, 0, 0.5f, 0.5f, 0);
+		glLightfv(GL_LIGHT0, GL_SPECULAR, strong);
+		next_cell(), ball();
+		light(1, -1, 0, 1, 1, 0, 0, 1);
+		next_cell(), ball();
+		light(3, 0, -2, 1, 1, 0, 0.5f, 0); // Leaves a gap
+		next_cell(), ball();
+		glPushMatrix();
+		glRotatef(70, 0, 1, 0);
+		glScalef(2, 1, 0.5f);
+		next_cell(), ball();
+		glEnable(GL_NORMALIZE);
+		next_cell(), ball();
+		glDisable(GL_NORMALIZE);
+		glPopMatrix();
+		glEnable(GL_COLOR_MATERIAL);
+		next_cell(), ball();
+		glDisable(GL_COLOR_MATERIAL);
+		glDisable(GL_LIGHT1);
+		glDisable(GL_LIGHT3);
+	}
+	glShadeModel(GL_SMOOTH);
+	glDisable(GL_LIGHT0);
+	glDisable(GL_LIGHTING);
+	glUseProgram(color.id);
+}
+
+static GLuint compile(GLenum type, const char *text) {
+	GLuint s = glCreateShader(type);
+	glShaderSource(s, 1, &text, NULL);
+	glCompileShader(s);
+	return s;
+}
+
+static GLuint link_shaders(GLuint v, GLuint f) {
+	GLuint p = glCreateProgram();
+	glAttachShader(p, v);
+	glAttachShader(p, f);
+	glBindAttribLocation(p, 0, "position");
+	glBindAttribLocation(p, 1, "color");
+	int start = sceKernelGetProcessTimeLow();
+	glLinkProgram(p);
+	GLint ok;
+	glGetProgramiv(p, GL_LINK_STATUS, &ok);
+	char text[200];
+	glGetProgramInfoLog(p, sizeof(text), NULL, text);
+	say("link: %d ms, %s %s\n", ((int)sceKernelGetProcessTimeLow() - start) / 1000, ok ? "ok" : "failed:", text);
+	if (ok) return p;
+	glDeleteProgram(p);
+	return 0;
+}
+
+static GLuint link_sources(const char *v, const char *f) {
+	GLuint shaders[2] = {compile(GL_VERTEX_SHADER, v), compile(GL_FRAGMENT_SHADER, f)};
+	GLuint p = link_shaders(shaders[0], shaders[1]);
+	glDeleteShader(shaders[0]);
+	glDeleteShader(shaders[1]);
+	return p;
+}
+
+static const char vertex_source[] =
+	"attribute vec4 position;\nattribute vec4 color;\nuniform mat4 mvp;\nvarying vec4 tone;\nvarying vec2 place;\n"
+	"void main() {\n\ttone = color;\n\tplace = position.xy;\n\tgl_Position = mvp * position;\n}\n";
+
+// GLSL that is compiled on the console
+static void scene_sources(void) {
+	GLuint v = compile(GL_VERTEX_SHADER, vertex_source);
+	GLuint f[2] = {compile(GL_FRAGMENT_SHADER, "precision mediump float;\nvarying vec4 tone;\nvoid main() { gl_FragColor = tone; }"),
+		compile(GL_FRAGMENT_SHADER, "precision mediump float;\nvarying vec2 place;\nuniform vec3 tint;\nvoid main() { gl_FragColor = vec4(abs(place) + 0.5, 0.0, 1.0) * vec4(tint, 1.0); }")};
+	// One vertex shader for two fragment shaders, which read different varyings
+	for (int i = 0; i < 2; i++) {
+		GLuint p = link_shaders(v, f[i]);
+		next_cell();
+		if (p) {
+			glUseProgram(p);
+			glUniformMatrix4fv(glGetUniformLocation(p, "mvp"), 1, GL_FALSE, identity);
+			glUniform3f(glGetUniformLocation(p, "tint"), 1, 0.5f, 1);
+			full(0.25f, 0.5f, 1, 1);
+			glDeleteProgram(p);
+		}
+		if (i) expect("the same vertex shader with another one", 128, 64, 0, 9);
+		else expect("program from sources", 64, 128, 255, 3);
+	}
+	glDeleteShader(v), glDeleteShader(f[0]), glDeleteShader(f[1]);
+	glUseProgram(color.id);
+}
+
+#ifdef GL_PROGRAM_PACKAGE_VGL
+static void check(const char *name, int good) {
+	checks++;
+	if (!good) wrong++, say("WRONG sources: %s\n", name);
+}
+
+static int failed_link(const char *v, const char *f, const char *reason) {
+	GLuint s[2] = {compile(GL_VERTEX_SHADER, v), compile(GL_FRAGMENT_SHADER, f)}, p = glCreateProgram();
+	GLint ok = 1, compiled[2];
+	char text[512];
+	for (int i = 0; i < 2; i++) glAttachShader(p, s[i]);
+	glLinkProgram(p);
+	glGetProgramiv(p, GL_LINK_STATUS, &ok);
+	glGetProgramInfoLog(p, sizeof(text), NULL, text);
+	for (int i = 0; i < 2; i++) glGetShaderiv(s[i], GL_COMPILE_STATUS, &compiled[i]), glDeleteShader(s[i]);
+	glDeleteProgram(p);
+	int good = !ok && strstr(text, reason) && !(compiled[0] && compiled[1]);
+	if (!good) say("linked %d, compiled %d %d, looking for '%s' in: %.150s\n", ok, compiled[0], compiled[1], reason, text);
+	return good;
+}
+
+// What only vitaGL2 does with sources
+static void scene_sources2(void) {
+	static const char plain[] = "varying vec4 tone;\nvoid main() { gl_FragColor = tone; }"; // Without precision
+	GLint size, length;
+	GLenum type;
+	char name[64];
+	check("syntax error", failed_link(vertex_source, "precision highp float;\nvarying vec4 tone;\nvoid main() {\n\tgl_FragColor = tones;\n}", ":4:"));
+	check("Cg is refused", failed_link("void main(float4 position, float4 out p : POSITION) { p = position; }", plain, "vertex shader"));
+	check("version 300", failed_link("#version 300 es\nin vec4 position;\nvoid main() { gl_Position = position; }", plain, "#version 300"));
+	check("different varyings", failed_link(vertex_source, "varying vec3 tone;\nvoid main() { gl_FragColor = tone.xyzz; }", "tone"));
+
+	GLuint p = link_sources(vertex_source, plain);
+	next_cell();
+	if (p) {
+		glUseProgram(p);
+		glUniformMatrix4fv(glGetUniformLocation(p, "mvp"), 1, GL_FALSE, identity);
+		full(1, 0.5f, 0, 1);
+		glGetActiveUniform(p, 0, sizeof(name), &length, &size, &type, name);
+		check("type of a uniform", type == GL_FLOAT_MAT4 && size == 1 && !strcmp(name, "mvp"));
+		// Its binary makes the same program
+		glGetProgramiv(p, GL_PROGRAM_BINARY_LENGTH, &size);
+		void *data = malloc(size);
+		GLenum format;
+		glGetProgramBinary(p, size, &length, &format, data);
+		check("length of the binary", size == length);
+		GLuint q = glCreateProgram();
+		glProgramBinary(q, format, data, length);
+		free(data);
+		next_cell();
+		glUseProgram(q);
+		glUniformMatrix4fv(glGetUniformLocation(q, "mvp"), 1, GL_FALSE, identity);
+		full(0, 0.5f, 1, 1), expect("program from its binary", 0, 128, 255, 3);
+		cell--, expect("shader without precision", 255, 128, 0, 3), cell++;
+		glDeleteProgram(q);
+		glDeleteProgram(p);
+	}
+
+	p = link_sources(vertex_source, "precision mediump float;\nuniform vec2 sample;\nvarying vec4 tone;\nvoid main() { gl_FragColor = vec4(gl_FragCoord.xy / sample, tone.b, 1.0); }");
+	next_cell();
+	int x = (cell % COLUMNS * CELL_W + CELL_W / 2) * 255 / WIDTH, y = (cell / COLUMNS * CELL_H + CELL_H / 2) * 255 / HEIGHT;
+	if (p) {
+		glUseProgram(p);
+		glUniformMatrix4fv(glGetUniformLocation(p, "mvp"), 1, GL_FALSE, identity);
+		glUniform2f(glGetUniformLocation(p, "sample"), WIDTH, HEIGHT);
+		full(0, 0, 0.5f, 1);
+		glDeleteProgram(p);
+	}
+	expect("gl_FragCoord and the name sample", x, y, 128, 3);
+
+	// The original vitaGL hangs the GPU with this one
+	p = link_sources("attribute vec4 position;\nattribute vec4 color;\nvarying vec4 tone[2];\nuniform mat4 mvp;\nvoid main() {\n"
+		"\ttone[0] = vec4(0.0);\n\tfor (int i = 0; i < 4; i++) tone[0][i] = color[3 - i];\n\ttone[1] = color * 0.5;\n\tgl_Position = mvp * position;\n}",
+		"#ifdef GL_ES\nprecision highp float;\n#endif\n#define HALF 0.5\nstruct lamp { vec3 color; float power; };\nuniform lamp lamps[2];\nuniform float weights[3];\n"
+		"varying vec4 tone[2];\nvec3 lit(lamp l) { return l.color * l.power; }\nvoid main() {\n\tvec3 sum = vec3(0.0);\n\tfor (int i = 0; i < 2; i++) sum += lit(lamps[i]);\n"
+		"\tif (tone[0].x < HALF) discard;\n\tgl_FragColor = vec4(sum * weights[2] + tone[1].rgb * weights[0], 1.0);\n}");
+	next_cell();
+	if (p) {
+		static const float weights[3] = {1, 0, 0.5f};
+		glUseProgram(p);
+		glUniformMatrix4fv(glGetUniformLocation(p, "mvp"), 1, GL_FALSE, identity);
+		glUniform1fv(glGetUniformLocation(p, "weights"), 3, weights);
+		glUniform3f(glGetUniformLocation(p, "lamps[0].color"), 1, 0, 0);
+		glUniform1f(glGetUniformLocation(p, "lamps[0].power"), 1);
+		glUniform3f(glGetUniformLocation(p, "lamps[1].color"), 0, 0, 1);
+		glUniform1f(glGetUniformLocation(p, "lamps[1].power"), 2);
+		full(0, 0.5f, 0, 1);
+		glDeleteProgram(p);
+	}
+	expect("structures, arrays and loops", 128, 64, 255, 3);
+
+	// GLSL 4.50 with a uniform block
+	p = link_sources("#version 450\nlayout(location = 0) in vec4 position;\nlayout(location = 0) out vec2 uv;\nvoid main() { uv = position.xy * 0.5 + 0.5; gl_Position = position; }",
+		"#version 450\nlayout(location = 0) in vec2 uv;\nlayout(location = 0) out vec4 result;\nlayout(std140) uniform Colors { vec4 first; vec4 second; } colors;\n"
+		"uniform sampler2D image;\nvoid main() { result = mix(colors.first, colors.second, uv.x) * texture(image, uv); }");
+	next_cell();
+	if (p) {
+		static const float colors[8] = {1, 0, 0, 1, 0, 1, 0, 1};
+		GLuint b, t = texture(GL_NEAREST, GL_CLAMP_TO_EDGE);
+		fill(pixels, 64, 255, 128, 255, 255);
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 8, 8, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+		glGenBuffers(1, &b);
+		glBindBuffer(GL_UNIFORM_BUFFER, b);
+		glBufferData(GL_UNIFORM_BUFFER, sizeof(colors), colors, GL_STATIC_DRAW);
+		glBindBufferBase(GL_UNIFORM_BUFFER, 1, b);
+		glUseProgram(p);
+		glUniformBlockBinding(p, glGetUniformBlockIndex(p, "Colors"), 1);
+		glUniform1i(glGetUniformLocation(p, "image"), 0);
+		full(1, 1, 1, 1);
+		glDeleteBuffers(1, &b);
+		glDeleteTextures(1, &t);
+		glDeleteProgram(p);
+	}
+	expect("GLSL 4.50 with a uniform block", 128, 64, 0, 6);
+
+	// A new source counts from the next glLinkProgram on, and a failed one changes nothing
+	GLuint s[2] = {compile(GL_VERTEX_SHADER, vertex_source), compile(GL_FRAGMENT_SHADER, plain)};
+	p = link_shaders(s[0], s[1]);
+	static const char *const sources[2] = {"void main() { gl_FragColor = vec4(no); }", "varying vec4 tone;\nvoid main() { gl_FragColor = tone.bgra; }"};
+	for (int i = 0; p && i < 2; i++) {
+		glShaderSource(s[1], 1, &sources[i], NULL);
+		glCompileShader(s[1]);
+		glLinkProgram(p);
+		glUseProgram(p);
+		glUniformMatrix4fv(glGetUniformLocation(p, "mvp"), 1, GL_FALSE, identity);
+		next_cell(), full(1, 0.5f, 0, 1);
+		expect(i ? "new source" : "failed link keeps the program", i ? 0 : 255, 128, i ? 255 : 0, 3);
+	}
+	glDeleteShader(s[0]), glDeleteShader(s[1]);
+	glDeleteProgram(p);
+	glUseProgram(color.id);
+}
+
+static void stress_sources(int n) {
+	if (n < 0) return;
+	char text[160];
+	snprintf(text, sizeof(text), "varying vec4 tone;\nvoid main() { gl_FragColor = tone * vec4(0.%d, 1.0, 0.0, 1.0); }", n + 1);
+	GLuint s[2] = {compile(GL_VERTEX_SHADER, vertex_source), compile(GL_FRAGMENT_SHADER, text)}, p = glCreateProgram();
+	for (int i = 0; i < 2; i++) glAttachShader(p, s[i]), glDeleteShader(s[i]);
+	glBindAttribLocation(p, 0, "position");
+	glBindAttribLocation(p, 1, "color");
+	glLinkProgram(p);
+	glUseProgram(p);
+	glUniformMatrix4fv(glGetUniformLocation(p, "mvp"), 1, GL_FALSE, identity);
+	full(0, 1, 0, 1);
+	glUseProgram(color.id);
+	glDeleteProgram(p);
+}
+#endif
+
 static void run_scene(const char *name, void (*scene)(void)) {
+	if (only[0]) { // " name name ", the scenes that the PC asked for
+		char word[64];
+		snprintf(word, sizeof(word), " %s ", name);
+		if (!strstr(only, word)) return;
+	}
 	say("scene %s\n", name);
+	unsigned start = sceKernelGetProcessTimeLow();
 	cell = -1;
 	expected_num = 0;
 	while (glGetError()) {}
@@ -1343,6 +1823,8 @@ static void run_scene(const char *name, void (*scene)(void)) {
 		}
 	}
 	if (error) wrong++, say("WRONG %s: GL error 0x%x\n", name, error);
+	unsigned time = (sceKernelGetProcessTimeLow() - start) / 1000;
+	if (time > 1000) say("%u ms\n", time);
 	char path[128];
 	snprintf(path, sizeof(path), FOLDER "/%s.raw", name);
 	SceUID f = sceIoOpen(path, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
@@ -1651,7 +2133,7 @@ int main(void) {
 	while (sceIoGetstat(FOLDER "/wait", &st) >= 0) sceKernelDelayThread(200 * 1000);
 
 	samples = sceIoGetstat(FOLDER "/msaa4", &st) >= 0 ? 4 : sceIoGetstat(FOLDER "/msaa2", &st) >= 0 ? 2 : 0;
-	vglInitExtended(0, WIDTH, HEIGHT, 8 * 1024 * 1024, samples == 4 ? SCE_GXM_MULTISAMPLE_4X : samples ? SCE_GXM_MULTISAMPLE_2X : SCE_GXM_MULTISAMPLE_NONE);
+	vglInitExtended(1024 * 1024, WIDTH, HEIGHT, 8 * 1024 * 1024, samples == 4 ? SCE_GXM_MULTISAMPLE_4X : samples ? SCE_GXM_MULTISAMPLE_2X : SCE_GXM_MULTISAMPLE_NONE);
 	vglWaitVblankStart(GL_FALSE);
 	color = program("color");
 	tex = program("tex");
@@ -1666,6 +2148,11 @@ int main(void) {
 #endif
 
 #define SCENE(name) run_scene(#name, scene_##name)
+	SceUID list = sceIoOpen(FOLDER "/only", SCE_O_RDONLY, 0);
+	if (list >= 0) {
+		sceIoRead(list, only, sizeof(only) - 1);
+		sceIoClose(list);
+	}
 	int only_bench = sceIoGetstat(FOLDER "/bench", &st) >= 0;
 	if (only_bench) goto speed;
 	SCENE(clear);
@@ -1685,13 +2172,19 @@ int main(void) {
 	SCENE(compressed);
 	SCENE(updates);
 	SCENE(copy);
+	SCENE(fixed);
+	SCENE(lights);
+	SCENE(sources);
 #ifdef GL_PROGRAM_PACKAGE_VGL
 	SCENE(package);
 	SCENE(lifetime);
 	SCENE(direct);
 	SCENE(multisample);
 	SCENE(constant);
+	SCENE(sources2);
 #endif
+
+	if (only[0]) goto end;
 
 speed:
 	prepare_bench();
@@ -1719,6 +2212,7 @@ speed:
 
 #ifdef GL_PROGRAM_PACKAGE_VGL
 	run_stress("constant", stress_constant, 2000, 20);
+	run_stress("sources", stress_sources, 20, 1);
 	check_display_buffer();
 #endif
 end:

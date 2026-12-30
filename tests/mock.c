@@ -131,9 +131,6 @@ void *sceKernelGetTLSAddr(int key) {
 int sceAppMgrGetBudgetInfo(SceAppMgrBudgetInfo *info) { return -1; } /* a game, not a system app */
 int sceDisplayGetMaximumFrameBufResolution(int *w, int *h) { *w = 1920; *h = 1088; return 0; }
 
-/* No shader compiler: the tests load finished programs. */
-int shark_init(const char *path) { return -1; }
-
 /* sceGxm */
 int sceGxmVshInitialize(const SceGxmInitializeParams *p) { return 0; }
 int sceGxmCreateContext(const SceGxmContextParams *p, SceGxmContext **c) { *c = p->hostMem; return 0; }

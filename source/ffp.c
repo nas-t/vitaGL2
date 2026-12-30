@@ -20,13 +20,9 @@
  * ffp.c:
  * Implementation for fixed function pipeline (GL1)
  */
-#ifdef HAVE_HIGH_FFP_TEXUNITS
-#include "shaders/ffp_ext_f.h"
-#include "shaders/ffp_ext_v.h"
-#else
+#include "shaders/ffp_common.h"
 #include "shaders/ffp_f.h"
 #include "shaders/ffp_v.h"
-#endif
 #include "shaders/tex_env.h"
 #include "shared.h"
 
@@ -412,6 +408,7 @@ blend_config ffp_blend_info;
 static SceGxmMultisampleMode ffp_msaa_mode = SCE_GXM_MULTISAMPLE_NONE;
 #endif
 shader_mask ffp_mask = {.raw = 0xFFFFFFFF};
+static GLboolean ffp_program_missing = GL_FALSE; // The last draw got no program
 GLenum color_material_mode = GL_AMBIENT_AND_DIFFUSE;
 GLboolean color_material_state = GL_FALSE;
 #ifndef DISABLE_TEXTURE_COMBINER
@@ -580,6 +577,56 @@ void setup_combiner_pass(int i, char *dst) {
 	}
 }
 #endif
+
+#define FFP_SOURCE_SIZE 24576 // Room for the text of a shader with all lights and combiners
+
+// Takes a program from the cache in the filesystem or compiles it and puts it there. Returns NULL on errors
+static SceGxmProgram *load_ffp_program(const char *fname, const char *source, GLboolean is_fragment) {
+	SceUID f = sceIoOpen(fname, SCE_O_RDONLY, 0777);
+	if (f >= 0) {
+		int size = sceIoLseek(f, 0, SCE_SEEK_END);
+		sceIoLseek(f, 0, SCE_SEEK_SET);
+		SceGxmProgram *cached = size > 0 ? (SceGxmProgram *)vglMalloc(size) : NULL;
+		GLboolean is_valid = cached && sceIoRead(f, cached, size) == size && backend_program_check(cached) >= 0;
+		sceIoClose(f);
+		if (is_valid) {
+			return cached;
+		}
+		if (cached) {
+			vgl_free(cached);
+		}
+	}
+
+	compiled_shader result;
+	char *log = NULL;
+	translated_shader text = {.text = (char *)source};
+	GLboolean ok = compile_glsl(&text, is_fragment, GL_FALSE, &result, &log);
+	if (!ok) {
+		vgl_log("%s:%d %s: The %s shader of the fixed function pipeline does not compile:\n%s\n", __FILE__, __LINE__, __func__, is_fragment ? "fragment" : "vertex", log ? log : "");
+	}
+	if (log) {
+		vgl_free(log);
+	}
+	if (!ok) {
+		return NULL;
+	}
+
+	f = sceIoOpen(fname, SCE_O_WRONLY | SCE_O_TRUNC | SCE_O_CREAT, 0777);
+	if (f >= 0) {
+		sceIoWrite(f, result.gxp, result.size);
+		sceIoClose(f);
+	}
+	return (SceGxmProgram *)result.gxp;
+}
+
+// Without a program the draws have to do nothing. The next one tries it again
+static uint8_t give_up_ffp_draw(void) {
+	ffp_program_missing = GL_TRUE;
+	backend_set_vertex_program(NULL);
+	backend_set_fragment_program(NULL);
+	VGL_RECORD_ERROR(GL_INVALID_OPERATION)
+	return 0;
+}
 
 uint8_t reload_ffp_shaders(SceGxmVertexAttribute *attrs, SceGxmVertexStream *streams, SceGxmIndexSource index_type) {
 #ifdef HAVE_PROFILING
@@ -778,6 +825,11 @@ uint8_t reload_ffp_shaders(SceGxmVertexAttribute *attrs, SceGxmVertexStream *str
 		((src_mask) == (dst_mask) && src_cmb_mask.raw == dst_cmb_mask.raw)
 #endif
 
+	if (ffp_program_missing) {
+		ffp_mask.raw = ~mask.raw;
+		ffp_dirty_vert = ffp_dirty_frag = GL_TRUE;
+		ffp_program_missing = GL_FALSE;
+	}
 	if (is_ffp_mask_matching(ffp_mask.raw, mask.raw)) { // Fixed function pipeline config didn't change
 		ffp_dirty_vert = GL_FALSE;
 		ffp_dirty_frag = GL_FALSE;
@@ -838,36 +890,19 @@ uint8_t reload_ffp_shaders(SceGxmVertexAttribute *attrs, SceGxmVertexStream *str
 #else
 		sprintf(fname, "ux0:data/shader_cache/v%d/v/%08X-%d.gxp", FFP_SHADER_CACHE_MAGIC, vert_shader_mask, WVP_ON_GPU);
 #endif
-		SceUID f = sceIoOpen(fname, SCE_O_RDONLY, 0777);
-		if (f >= 0) {
-			// Gathering the precompiled shader from cache
-			uint32_t size = sceIoLseek(f, 0, SCE_SEEK_END);
-			sceIoLseek(f, 0, SCE_SEEK_SET);
-			ffp_vertex_program = (SceGxmProgram *)vglMalloc(size);
-			sceIoRead(f, ffp_vertex_program, size);
-			sceIoClose(f);
-		} else {
-			// Restarting vitaShaRK if we released it before
-			if (!is_shark_online) {
-				start_shader_compiler();
-			}
-
-			// Compiling the new shader
-			char vshader[8192];
-			sprintf(vshader, ffp_vert_src, mask.clip_planes_num, mask.num_textures, mask.has_colors, mask.lights_num, mask.lighting, mask.shading_mode, mask.normalize, mask.fixed_mask, mask.pos_fixed_mask, WVP_ON_GPU, mask.fast_perspective_correction);
-			uint32_t size = strlen(vshader);
-			SceGxmProgram *t = shark_compile_shader_extended(vshader, &size, SHARK_VERTEX_SHADER, compiler_opts, compiler_fastmath, compiler_fastprecision, compiler_fastint);
-			ffp_vertex_program = (SceGxmProgram *)vglMalloc(size);
-			vgl_fast_memcpy((void *)ffp_vertex_program, (void *)t, size);
-			shark_clear_output();
-				
-			// Saving compiled shader in filesystem cache
-			f = sceIoOpen(fname, SCE_O_WRONLY | SCE_O_TRUNC | SCE_O_CREAT, 0777);
-			sceIoWrite(f, ffp_vertex_program, size);
-			sceIoClose(f);
+		char *vshader = (char *)vglMalloc(FFP_SOURCE_SIZE);
+		if (!vshader) {
+			return give_up_ffp_draw();
+		}
+		snprintf(vshader, FFP_SOURCE_SIZE, ffp_vert_src, mask.clip_planes_num, mask.num_textures, mask.has_colors, mask.lights_num, mask.lighting, mask.shading_mode, mask.normalize, mask.fixed_mask, mask.pos_fixed_mask, WVP_ON_GPU, mask.fast_perspective_correction,
+			mask.lighting && mask.shading_mode == SMOOTH ? ffp_lights_src : "");
+		ffp_vertex_program = load_ffp_program(fname, vshader, GL_FALSE);
+		vgl_free(vshader);
+		if (!ffp_vertex_program) {
+			return give_up_ffp_draw();
 		}
 		backend_register_program(ffp_vertex_program, &ffp_vertex_program_id);
-		ffp_vertex_unif_buf_size = backend_program_default_uniforms_size(ffp_vertex_program);
+		ffp_vertex_unif_buf_size = vglProgramUniformsSize(ffp_vertex_program);
 		ffp_vertex_unif_buf = vglMalloc(ffp_vertex_unif_buf_size);
 
 		// Adding new shader to RAM cache
@@ -1066,96 +1101,43 @@ uint8_t reload_ffp_shaders(SceGxmVertexAttribute *attrs, SceGxmVertexStream *str
 		sprintf(fname, "ux0:data/shader_cache/v%d/f/%08X-0000000000000000.gxp", FFP_SHADER_CACHE_MAGIC, frag_shader_mask);
 #endif
 #endif
-		SceUID f = sceIoOpen(fname, SCE_O_RDONLY, 0777);
-		if (f >= 0) {
-			// Gathering the precompiled shader from cache
-			uint32_t size = sceIoLseek(f, 0, SCE_SEEK_END);
-			sceIoLseek(f, 0, SCE_SEEK_SET);
-			ffp_fragment_program = (SceGxmProgram *)vglMalloc(size);
-			sceIoRead(f, ffp_fragment_program, size);
-			sceIoClose(f);
-		} else {
-			// Restarting vitaShaRK if we released it before
-			if (!is_shark_online) {
-				start_shader_compiler();
-			}
-
-			// Compiling the new shader
-			char fshader[8192];
-			char texenv_shad[8192] = {0};
-			GLboolean unused_mode[5] = {GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE};
-			for (int i = 0; i < mask.num_textures; i++) {
-#ifndef DISABLE_TEXTURE_COMBINER
-				char tmp[1024];
-#endif
-				switch (texture_units[base_texture_id + i].env_mode) {
-				case MODULATE:
-					if (unused_mode[MODULATE]) {
-						sprintf(texenv_shad, "%s\n%s", texenv_shad, modulate_src);
-						unused_mode[MODULATE] = GL_FALSE;
-					}
-					break;
-				case DECAL:
-					if (unused_mode[DECAL]) {
-						sprintf(texenv_shad, "%s\n%s", texenv_shad, decal_src);
-						unused_mode[DECAL] = GL_FALSE;
-					}
-					break;
-				case BLEND:
-					if (unused_mode[BLEND]) {
-						sprintf(texenv_shad, "%s\n%s", texenv_shad, blend_src);
-						unused_mode[BLEND] = GL_FALSE;
-					}
-					break;
-				case ADD:
-					if (unused_mode[ADD]) {
-						sprintf(texenv_shad, "%s\n%s", texenv_shad, add_src);
-						unused_mode[ADD] = GL_FALSE;
-					}
-					break;
-				case REPLACE:
-					if (unused_mode[REPLACE]) {
-						sprintf(texenv_shad, "%s\n%s", texenv_shad, replace_src);
-						unused_mode[REPLACE] = GL_FALSE;
-					}
-					break;
-#ifndef DISABLE_TEXTURE_COMBINER
-				case COMBINE:
-					setup_combiner_pass(i, tmp);
-					sprintf(texenv_shad, "%s\n%s", texenv_shad, tmp);
-					break;
-#endif
-				default:
-					break;
-				}
-			}
+		char *fshader = (char *)vglMalloc(FFP_SOURCE_SIZE);
+		if (!fshader) {
+			return give_up_ffp_draw();
+		}
+		char texenv_shad[8192] = {0};
+		GLboolean unused_mode[5] = {GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE};
+		const char *const env_srcs[5] = {[MODULATE] = modulate_src, [DECAL] = decal_src, [BLEND] = blend_src, [ADD] = add_src, [REPLACE] = replace_src};
+		int passes[3] = {mask.tex_env_mode_pass0, mask.tex_env_mode_pass1, 0};
 #ifdef HAVE_HIGH_FFP_TEXUNITS
-			sprintf(fshader, ffp_frag_src, texenv_shad, alpha_op,
-				mask.num_textures, mask.has_colors, mask.fog_mode,
-				(mask.tex_env_mode_pass0 != COMBINE) ? mask.tex_env_mode_pass0 : TEX0_ENV_PASS_COMBINE,
-				(mask.tex_env_mode_pass1 != COMBINE) ? mask.tex_env_mode_pass1 : TEX1_ENV_PASS_COMBINE,
-				(mask.tex_env_mode_pass2 != COMBINE) ? mask.tex_env_mode_pass2 : TEX2_ENV_PASS_COMBINE,
-				mask.lights_num, mask.lighting, mask.shading_mode, mask.point_sprite, mask.fast_perspective_correction, mask.srgb_mode);
-#else
-			sprintf(fshader, ffp_frag_src, texenv_shad, alpha_op,
-				mask.num_textures, mask.has_colors, mask.fog_mode,
-				(mask.tex_env_mode_pass0 != COMBINE) ? mask.tex_env_mode_pass0 : TEX0_ENV_PASS_COMBINE,
-				(mask.tex_env_mode_pass1 != COMBINE) ? mask.tex_env_mode_pass1 : TEX1_ENV_PASS_COMBINE,
-				mask.lights_num, mask.lighting, mask.shading_mode, mask.point_sprite, mask.fast_perspective_correction, mask.srgb_mode);
+		passes[2] = mask.tex_env_mode_pass2;
 #endif
-			uint32_t size = strlen(fshader);
-			SceGxmProgram *t = shark_compile_shader_extended(fshader, &size, SHARK_FRAGMENT_SHADER, compiler_opts, compiler_fastmath, compiler_fastprecision, compiler_fastint);
-			ffp_fragment_program = (SceGxmProgram *)vglMalloc(size);
-			vgl_fast_memcpy((void *)ffp_fragment_program, (void *)t, size);
-			shark_clear_output();
-
-			// Saving compiled shader in filesystem cache
-			f = sceIoOpen(fname, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0777);
-			sceIoWrite(f, ffp_fragment_program, size);
-			sceIoClose(f);
+		for (int i = 0; i < mask.num_textures; i++) {
+			const int mode = texture_units[base_texture_id + i].env_mode;
+			if (mode < 5) {
+				if (unused_mode[mode]) {
+					strcat(texenv_shad, env_srcs[mode]);
+					unused_mode[mode] = GL_FALSE;
+				}
+#ifndef DISABLE_TEXTURE_COMBINER
+			} else if (mode == COMBINE) {
+				setup_combiner_pass(i, texenv_shad + strlen(texenv_shad));
+#endif
+			}
+		}
+		snprintf(fshader, FFP_SOURCE_SIZE, ffp_frag_src, alpha_op, mask.num_textures, mask.has_colors, mask.fog_mode,
+			passes[0] != COMBINE ? passes[0] : TEX0_ENV_PASS_COMBINE,
+			passes[1] != COMBINE ? passes[1] : TEX1_ENV_PASS_COMBINE,
+			passes[2] != COMBINE ? passes[2] : TEX2_ENV_PASS_COMBINE,
+			mask.lights_num, mask.lighting, mask.shading_mode, mask.point_sprite, mask.fast_perspective_correction, mask.srgb_mode,
+			mask.lighting && mask.shading_mode == PHONG ? ffp_lights_src : "", texenv_shad);
+		ffp_fragment_program = load_ffp_program(fname, fshader, GL_TRUE);
+		vgl_free(fshader);
+		if (!ffp_fragment_program) {
+			return give_up_ffp_draw();
 		}
 		backend_register_program(ffp_fragment_program, &ffp_fragment_program_id);
-		ffp_fragment_unif_buf_size = backend_program_default_uniforms_size(ffp_fragment_program);
+		ffp_fragment_unif_buf_size = vglProgramUniformsSize(ffp_fragment_program);
 		if (ffp_fragment_unif_buf_size) {
 			ffp_fragment_unif_buf = vglMalloc(ffp_fragment_unif_buf_size);
 		} else {
@@ -1222,7 +1204,7 @@ uint8_t reload_ffp_shaders(SceGxmVertexAttribute *attrs, SceGxmVertexStream *str
 
 	// Uploading fragment shader uniforms
 	#define upload_ffp_fragment_unif(x, offs, cnt, size, ptr) \
-		if (dirty_frag_unifs & (1 << x)) { \
+		if ((dirty_frag_unifs & (1 << x)) && ffp_fragment_params[x] >= 0) { \
 			vglSetUniformData(ffp_fragment_unif_buf + ffp_fragment_params[x], SCE_GXM_PARAMETER_TYPE_F32, offs, cnt, size, ptr, SCE_GXM_PARAMETER_TYPE_F32); \
 		}
 	if (dirty_frag_unifs) {
@@ -1294,7 +1276,7 @@ uint8_t reload_ffp_shaders(SceGxmVertexAttribute *attrs, SceGxmVertexStream *str
 
 	// Uploading vertex shader uniforms
 	#define upload_ffp_vertex_unif(x, offs, cnt, size, ptr) \
-		if (dirty_vert_unifs & (1 << x)) { \
+		if ((dirty_vert_unifs & (1 << x)) && ffp_vertex_params[x] >= 0) { \
 			vglSetUniformData(ffp_vertex_unif_buf + ffp_vertex_params[x], SCE_GXM_PARAMETER_TYPE_F32, offs, cnt, size, ptr, SCE_GXM_PARAMETER_TYPE_F32); \
 		}
 	if (dirty_vert_unifs) {
@@ -4087,7 +4069,7 @@ void glClipPlane(GLenum plane, const GLdouble *equation) {
 	vector4f temp;
 	vector4f_matrix4x4_mult(&temp, inverted_transposed, &clip_planes_eq[idx]);
 	__builtin_memcpy(&clip_planes_eq[idx].x, &temp.x, sizeof(vector4f));
-	flag_dirty_frag_unif(CLIP_PLANES_EQUATION_UNIF)
+	flag_dirty_vert_unif(CLIP_PLANES_EQUATION_UNIF)
 }
 
 void glClipPlanef(GLenum plane, const GLfloat *equation) {
@@ -4113,7 +4095,7 @@ void glClipPlanef(GLenum plane, const GLfloat *equation) {
 	vector4f temp;
 	vector4f_matrix4x4_mult(&temp, inverted_transposed, &clip_planes_eq[idx]);
 	__builtin_memcpy(&clip_planes_eq[idx].x, &temp.x, sizeof(vector4f));
-	flag_dirty_frag_unif(CLIP_PLANES_EQUATION_UNIF)
+	flag_dirty_vert_unif(CLIP_PLANES_EQUATION_UNIF)
 }
 
 void glClipPlanex(GLenum plane, const GLfixed *equation) {
@@ -4141,7 +4123,7 @@ void glClipPlanex(GLenum plane, const GLfixed *equation) {
 	vector4f temp;
 	vector4f_matrix4x4_mult(&temp, inverted_transposed, &clip_planes_eq[idx]);
 	__builtin_memcpy(&clip_planes_eq[idx].x, &temp.x, sizeof(vector4f));
-	flag_dirty_frag_unif(CLIP_PLANES_EQUATION_UNIF)
+	flag_dirty_vert_unif(CLIP_PLANES_EQUATION_UNIF)
 }
 
 void glShadeModel(GLenum mode) {

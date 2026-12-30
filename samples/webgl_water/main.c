@@ -2,7 +2,7 @@
  * WebGL Water for the PS Vita, drawn with vitaGL2.
  *
  * Original: http://madebyevan.com/webgl-water/, Copyright 2011 Evan Wallace, released under the MIT license.
- * All shaders are compiled on the PC with vita-shaderc, so libshacccg.suprx is not needed.
+ * All shaders are compiled on the PC with vita-shaderc, so the program contains no compiler.
  */
 #include <math.h>
 #include <stdarg.h>

@@ -1,3 +1,5 @@
+precision highp float;
+
 /*
  * Lambertian illumination model
  * Formula: Ld = kd * Li (l * n)
@@ -7,17 +9,17 @@
 uniform float Kd;
 
 // Diffuse component
-uniform float3 diffuseColor; // 'Li' in the formula
+uniform vec3 diffuseColor; // 'Li' in the formula
 
-float4 main(
-	float3 lightDir : TEXCOORD0,
-	float3 vNormal : TEXCOORD1,
-	float3 vViewPosition : TEXCOORD2
-) {
-	float3 n = normalize(vNormal);
-	float3 l = normalize(lightDir);
+varying vec3 lightDir;
+varying vec3 vNormal;
+varying vec3 vViewPosition;
+
+void main() {
+	vec3 n = normalize(vNormal);
+	vec3 l = normalize(lightDir);
 	
-	float NdotL = max(dot(l, n), 0.0f);
+	float NdotL = max(dot(l, n), 0.0);
 	
-	return float4(float3(Kd * diffuseColor * NdotL), 1.0f);
+	gl_FragColor = vec4(Kd * diffuseColor * NdotL, 1.0);
 }

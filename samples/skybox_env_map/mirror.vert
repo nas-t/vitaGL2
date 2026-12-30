@@ -1,26 +1,25 @@
 // Model matrix
-uniform float4x4 modelMatrix;
-uniform float4x4 inverseModelMatrix;
+uniform mat4 modelMatrix;
+uniform mat4 inverseModelMatrix;
 
 // View matrix
-uniform float4x4 viewMatrix;
+uniform mat4 viewMatrix;
 
 // Projection matrix
-uniform float4x4 projectionMatrix;
+uniform mat4 projectionMatrix;
 
-void main(
-	float3 position,
-	float3 normal,
-	float3 out wNormal : TEXCOORD0,
-	float3 out wPosition : TEXCOORD1,
-	float4 out gl_Position : POSITION
-) {
+attribute vec3 position;
+attribute vec3 normal;
+varying vec3 wNormal;
+varying vec3 wPosition;
+
+void main() {
 	// Calculating vertex position in world coordinates
-	wPosition = mul(float4(position, 1.0f), modelMatrix).xyz;
+	wPosition = (modelMatrix * vec4(position, 1.0)).xyz;
 	
 	// Calculate normals in world coordinates
-	wNormal = mul(normal, float3x3(transpose(inverseModelMatrix)));
+	wNormal = (vec4(normal, 0.0) * inverseModelMatrix).xyz;
 	
 	// Calculating final position in clip space
-	gl_Position = mul(mul(float4(wPosition, 1.0f), viewMatrix), projectionMatrix);
+	gl_Position = projectionMatrix * viewMatrix * vec4(wPosition, 1.0);
 }

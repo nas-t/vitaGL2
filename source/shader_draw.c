@@ -166,10 +166,14 @@
 					recalculate_normal_matrix(); \
 					mvp_modified = GL_FALSE; \
 				} \
-				vglSetUniformData(p->ffp_binds[FFP_MVP_MATRIX]->vptr, SCE_GXM_PARAMETER_TYPE_F32, 0, 4, 4, (const float *)vgl_mvp_matrix, SCE_GXM_PARAMETER_TYPE_F32); \
+				matrix4x4 columns; \
+				matrix4x4_transpose(columns, vgl_mvp_matrix); \
+				vglSetUniformData(p->ffp_binds[FFP_MVP_MATRIX]->vptr, SCE_GXM_PARAMETER_TYPE_F32, 0, 4, 4, (const float *)columns, SCE_GXM_PARAMETER_TYPE_F32); \
 			} \
 			if (p->ffp_binds[FFP_MV_MATRIX]) { \
-				vglSetUniformData(p->ffp_binds[FFP_MV_MATRIX]->vptr, SCE_GXM_PARAMETER_TYPE_F32, 0, 4, 4, (const float *)modelview_matrix, SCE_GXM_PARAMETER_TYPE_F32); \
+				matrix4x4 columns; \
+				matrix4x4_transpose(columns, modelview_matrix); \
+				vglSetUniformData(p->ffp_binds[FFP_MV_MATRIX]->vptr, SCE_GXM_PARAMETER_TYPE_F32, 0, 4, 4, (const float *)columns, SCE_GXM_PARAMETER_TYPE_F32); \
 			} \
 			if (p->ffp_binds[FFP_NORMAL_MATRIX]) { \
 				if (mvp_modified) { \
@@ -177,7 +181,9 @@
 					recalculate_normal_matrix(); \
 					mvp_modified = GL_FALSE; \
 				} \
-				vglSetUniformData(p->ffp_binds[FFP_NORMAL_MATRIX]->vptr, SCE_GXM_PARAMETER_TYPE_F32, 0, 3, 3, (const float *)normal_matrix, SCE_GXM_PARAMETER_TYPE_F32); \
+				matrix3x3 columns; \
+				matrix3x3_transpose(columns, normal_matrix); \
+				vglSetUniformData(p->ffp_binds[FFP_NORMAL_MATRIX]->vptr, SCE_GXM_PARAMETER_TYPE_F32, 0, 3, 3, (const float *)columns, SCE_GXM_PARAMETER_TYPE_F32); \
 			} \
 		} \
 		vgl_fast_memcpy(buffer, p->unif_vbuffer, p->vshader->unif_buf_size); \

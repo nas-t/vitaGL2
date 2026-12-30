@@ -25,9 +25,6 @@
 #include <string.h>
 #include "programs.h"
 #include "shader_package.h"
-#include "utils/glsl_utils.h"
-#include "utils/shacccg_paramquery.h"
-#if defined(HAVE_SHADER_CACHE) || defined(HAVE_TEX_CACHE)
 #define XXH_STATIC_LINKING_ONLY
 #define XXH_IMPLEMENTATION
 #define XXH_NAMESPACE VITAGL_
@@ -39,7 +36,6 @@ char vgl_shader_cache_path[256];
 #endif
 #ifdef HAVE_TEX_CACHE
 char vgl_file_cache_path[256];
-#endif
 #endif
 
 #define MAX_ATTRIB_REQUESTS 32 // Maximum number of different names per program usable with glBindAttribLocation
@@ -57,15 +53,15 @@ char vgl_file_cache_path[256];
 	}
 
 #ifdef HAVE_FFP_SHADER_SUPPORT
+// The names that shader_compiler.cpp gives the matrices of OpenGL
 const char *ffp_bind_names[FFP_BINDS_NUM] = {
-	"gl_ModelViewProjectionMatrix",
-	"gl_ModelViewMatrix",
-	"gl_NormalMatrix",
+	"vgl_ModelViewProjectionMatrix",
+	"vgl_ModelViewMatrix",
+	"vgl_NormalMatrix",
 };
 #endif
 
 // Internal stuffs
-GLboolean is_shark_online = GL_FALSE; // Current vitaShaRK status
 vbo *vgl_ubo_buf[UBOS_NUM];
 uint32_t vgl_ubo_offset[UBOS_NUM];
 uint8_t vgl_tex2d_override = 0;
@@ -85,24 +81,15 @@ typedef union {
 } uniform_location;
 #endif
 
-// Internal runtime shader compiler settings
-int32_t compiler_fastmath = GL_TRUE;
-int32_t compiler_fastprecision = GL_FALSE;
-int32_t compiler_fastint = GL_TRUE;
-shark_opt compiler_opts = SHARK_OPT_FAST;
-
 GLuint cur_program = 0; // Current in use custom program (0 = No custom program)
 
 // Internal shaders and array
 static shader *shaders[MAX_CUSTOM_SHADERS];
+static shader *variants = NULL; // What glLinkProgram has compiled
 program vgl_progs[MAX_CUSTOM_PROGRAMS];
 
 #if defined(HAVE_VERTEX_LAYOUT_CACHE) && !defined(STRICT_DRAW_COMPLIANCE) && !defined(DRAW_SPEEDHACK)
 static uint32_t vertex_program_layout_current_ver = 0;
-#endif
-
-#ifdef HAVE_SHARK_LOG
-static char *shark_log = NULL;
 #endif
 
 #ifdef STRICT_UNIFORMS_COMPLIANCE
@@ -150,33 +137,56 @@ void forget_uniform_buffer(uint32_t buffer) {
 	}
 }
 
-void release_shader(shader *s) {
-	// Deallocating shader and unregistering it from sceGxmShaderPatcher
+// Frees what belongs to the GXP of a shader
+static void release_shader_program(shader *s) {
 	if (s->prog) {
 		retire_program(s->id, s->prog);
-		while (s->mat) {
-			matrix_uniform *m = (matrix_uniform *)s->mat->chain;
-			vgl_free(s->mat);
-			s->mat = m;
-		}
-		while (s->unif_blk) {
-			block_uniform *b = (block_uniform *)s->unif_blk->chain;
-			vgl_free(s->unif_blk);
-			s->unif_blk = b;
-		}
-		if (s->types) {
-			vgl_free(s->types);
-		}
+		s->prog = NULL;
 	}
-#ifdef HAVE_SHARK_LOG
+	while (s->unif_blk) {
+		block_uniform *b = (block_uniform *)s->unif_blk->chain;
+		vgl_free(s->unif_blk);
+		s->unif_blk = b;
+	}
+	if (s->types) {
+		vgl_free(s->types);
+		s->types = NULL;
+	}
+}
+
+static void set_shader_log(shader *s, const char *text) {
+	if (s->log) {
+		vgl_free(s->log);
+		s->log = NULL;
+	}
+	if (text && (s->log = (char *)vglMalloc(strlen(text) + 1))) {
+		strcpy(s->log, text);
+	}
+}
+
+void release_shader(shader *s) {
+	// Deallocating shader and unregistering it from sceGxmShaderPatcher
+	release_shader_program(s);
 	if (s->log) {
 		vgl_free(s->log);
 	}
-#endif
 	if (s->source) {
 		vgl_free(s->source);
 	}
-	shaders[s->slot] = NULL;
+	if (s->is_variant) {
+		shader **v = &variants;
+		while (*v != s) {
+			v = &(*v)->next;
+		}
+		*v = s->next;
+		for (int i = 0; i < MAX_CUSTOM_SHADERS; i++) {
+			if (shaders[i] && shaders[i]->variant == s) {
+				shaders[i]->variant = NULL;
+			}
+		}
+	} else {
+		shaders[s->slot] = NULL;
+	}
 	vgl_free(s);
 }
 
@@ -368,207 +378,306 @@ static inline __attribute__((always_inline)) GLenum gxm_unif_type_to_gl(SceGxmPa
 	}
 }
 
-static inline __attribute__((always_inline)) void gxm_unif_to_mat(GLenum *type, int *size) {
-	switch (*type) {
-	case GL_FLOAT_VEC2:
-		*type = GL_FLOAT_MAT2;
-		*size = *size / 2;
-		break;
-	case GL_FLOAT_VEC3:
-		*type = GL_FLOAT_MAT3;
-		*size = *size / 3;
-		break;
-	case GL_FLOAT_VEC4:
-		*type = GL_FLOAT_MAT4;
-		*size = *size / 4;
-		break;
-	default:
-		break;
-	}
-}
+/*
+ * Form of a compiled shader for vglGetShaderBinary, glGetProgramBinary and the shader cache: this header, the types of
+ * all parameters, the names of the sized samplers and the GXP
+ */
+#define SERIALIZED_MAGIC 0x534C4756 // VGLS
+typedef struct {
+	uint32_t magic;
+	uint16_t version;
+	uint16_t sized_samplers_num;
+	uint32_t types_num;
+	uint32_t gxp_size;
+} serialized_header;
 
-static inline __attribute__((always_inline)) size_t serialized_shader_size(shader *s, GLboolean have_bindings, uint32_t *matrix_uniforms_num) {
-	*matrix_uniforms_num = 0;
-	matrix_uniform *m = s->mat;
-	while (m) {
-		*matrix_uniforms_num = *matrix_uniforms_num + 1;
-		m = (matrix_uniform *)m->chain;
-	}
-	size_t sz = (1 + *matrix_uniforms_num) * sizeof(uint32_t) + s->size;
-	if (have_bindings) {
-		sz += sizeof(binds_map);
+static size_t serialized_shader_size(const shader *s) {
+	size_t size = sizeof(serialized_header) + s->size;
+	if (s->types) {
+		size += backend_program_parameter_count(s->prog) * sizeof(param_type);
 	}
 #ifdef HAVE_GLSL_TEXTURE_SIZE
-	sz += sizeof(glsl_samplers_info) * s->sized_samplers_num + sizeof(uint8_t);
+	size += s->sized_samplers_num * sizeof(glsl_samplers_info);
 #endif
-	sz += sizeof(uint8_t);
-	block_uniform *b = s->unif_blk;
-	while (b) {
-		sz += sizeof(uint8_t) + strlen(b->name) + 1 + strlen(b->block_name) + 1;
-		b = (block_uniform *)b->chain;
-	}
-	return sz;
+	return size;
 }
 
-void *serialize_shader(void *out, size_t *sz, shader *s, GLboolean save_bindings) {
-	uint32_t matrix_uniforms_num;
-	*sz = serialized_shader_size(s, save_bindings, &matrix_uniforms_num);
-	void *_out = out;
-	if (!_out) {
-		_out = vglMalloc(*sz);
-	}
-	uint8_t *buf = (uint8_t *)_out;
-	vgl_fast_memcpy(buf, &matrix_uniforms_num, sizeof(uint32_t));
-	buf += sizeof(uint32_t);
-	matrix_uniform *m = s->mat;
-	while (m) {
-		uint32_t idx = backend_param_index(s->prog, m->ptr);
-		vgl_fast_memcpy(buf, &idx, sizeof(uint32_t));
-		buf += sizeof(uint32_t);
-		m = (matrix_uniform *)m->chain;
-	}
-	if (save_bindings) {
-		vgl_fast_memcpy(buf, &s->semantics, sizeof(binds_map));
-		buf += sizeof(binds_map);
+static size_t serialize_shader(void *out, const shader *s) {
+	serialized_header h = {SERIALIZED_MAGIC, 1, 0, s->types ? backend_program_parameter_count(s->prog) : 0, s->size};
+#ifdef HAVE_GLSL_TEXTURE_SIZE
+	h.sized_samplers_num = s->sized_samplers_num;
+#endif
+	uint8_t *buf = (uint8_t *)out;
+	vgl_fast_memcpy(buf, &h, sizeof(h));
+	buf += sizeof(h);
+	if (h.types_num) {
+		vgl_fast_memcpy(buf, s->types, h.types_num * sizeof(param_type));
+		buf += h.types_num * sizeof(param_type);
 	}
 #ifdef HAVE_GLSL_TEXTURE_SIZE
-	*buf = s->sized_samplers_num;
-	buf++;
-	if (s->sized_samplers_num) {
-		vgl_fast_memcpy(buf, s->sized_samplers, sizeof(glsl_samplers_info) * s->sized_samplers_num);
-		buf += sizeof(glsl_samplers_info) * s->sized_samplers_num;
-	}
+	vgl_fast_memcpy(buf, s->sized_samplers, h.sized_samplers_num * sizeof(glsl_samplers_info));
+	buf += h.sized_samplers_num * sizeof(glsl_samplers_info);
 #endif
-	uint8_t *blocks_num = buf++;
-	*blocks_num = 0;
-	block_uniform *b = s->unif_blk;
-	while (b) {
-		*buf++ = b->idx;
-		size_t len = strlen(b->name) + 1;
-		vgl_fast_memcpy(buf, b->name, len);
-		buf += len;
-		len = strlen(b->block_name) + 1;
-		vgl_fast_memcpy(buf, b->block_name, len);
-		buf += len;
-		*blocks_num = *blocks_num + 1;
-		b = (block_uniform *)b->chain;
-	}
 	vgl_fast_memcpy(buf, s->prog, s->size);
-	return _out;
+	return serialized_shader_size(s);
 }
 
-void unserialize_shader(void *in, size_t sz, shader *s, GLboolean load_bindings) {
-	uint8_t *buf = (uint8_t *)in;
-	uint32_t matrix_uniforms_num;
-	vgl_fast_memcpy(&matrix_uniforms_num, buf, sizeof(uint32_t));
-	buf += sizeof(uint32_t) * (matrix_uniforms_num + 1);
-	if (load_bindings) {
-		vgl_fast_memcpy(&s->semantics, buf, sizeof(binds_map));
-		buf += sizeof(binds_map);
+// Gives a shader its own copy of a GXP. Returns GL_FALSE if sceGxm refuses it
+static GLboolean set_shader_gxp(shader *s, const void *gxp, uint32_t size) {
+	SceGxmProgram *prog = size > 4 ? (SceGxmProgram *)vglMalloc(size) : NULL;
+	if (!prog) {
+		return GL_FALSE;
+	}
+	vgl_fast_memcpy(prog, gxp, size);
+	SceGxmShaderPatcherId id;
+	if (backend_program_check(prog) < 0 || backend_register_program(prog, &id) < 0) {
+		vgl_free(prog);
+		return GL_FALSE;
+	}
+	if (s->ref_counter == 0) {
+		release_shader_program(s);
+	} else { // Programs that use the old GXP until they are linked again point into it
+		s->types = NULL;
+		s->unif_blk = NULL;
+	}
+	s->id = id;
+	s->prog = prog;
+	s->size = size;
+	s->unif_buf_size = vglProgramUniformsSize(prog);
+	return GL_TRUE;
+}
+
+static GLboolean unserialize_shader(const void *in, size_t size, shader *s) {
+	const uint8_t *buf = (const uint8_t *)in;
+	serialized_header h;
+	if (size < sizeof(h)) {
+		return GL_FALSE;
+	}
+	vgl_fast_memcpy(&h, buf, sizeof(h));
+	if (h.magic != SERIALIZED_MAGIC) {
+		// A plain GXP, also as vitaGL writes it: with five zeros in front if there are no matrices and no blocks
+		static const uint8_t old_start[] = {0, 0, 0, 0, 0, 'G', 'X', 'P', 0};
+		const int skip = memcmp(buf, old_start, sizeof(old_start)) ? 0 : 5;
+		return !memcmp(buf + skip, old_start + 5, 4) && set_shader_gxp(s, buf + skip, size - skip);
+	}
+	const size_t rest = size - sizeof(h);
+	const size_t samplers_size = h.sized_samplers_num * sizeof(glsl_samplers_info);
+	if (h.version != 1 || h.sized_samplers_num > MAX_SIZED_SAMPLERS || h.types_num > rest / sizeof(param_type) || h.gxp_size > rest || h.types_num * sizeof(param_type) + samplers_size + h.gxp_size != rest) {
+		return GL_FALSE;
+	}
+	buf += sizeof(h);
+	const uint8_t *types = buf;
+	const uint8_t *samplers = types + h.types_num * sizeof(param_type);
+	if (!set_shader_gxp(s, samplers + samplers_size, h.gxp_size)) {
+		return GL_FALSE;
+	}
+	if (h.types_num && h.types_num == backend_program_parameter_count(s->prog) && (s->types = (param_type *)vglMalloc(h.types_num * sizeof(param_type)))) {
+		vgl_fast_memcpy(s->types, types, h.types_num * sizeof(param_type));
 	}
 #ifdef HAVE_GLSL_TEXTURE_SIZE
-	s->sized_samplers_num = *buf;
-	buf++;
-	if (s->sized_samplers_num) {
-		vgl_fast_memcpy(s->sized_samplers, buf, sizeof(glsl_samplers_info) * s->sized_samplers_num);
-		buf += sizeof(glsl_samplers_info) * s->sized_samplers_num;
-	}
+	s->sized_samplers_num = h.sized_samplers_num;
+	vgl_fast_memcpy(s->sized_samplers, samplers, samplers_size);
 #endif
-	uint8_t blocks_num = *buf++;
-	for (int i = 0; i < blocks_num; i++) {
-		block_uniform *b = (block_uniform *)vglMalloc(sizeof(block_uniform));
-		b->idx = *buf++;
-		size_t len = strlen((const char *)buf) + 1;
-		vgl_fast_memcpy(b->name, buf, len);
-		buf += len;
-		len = strlen((const char *)buf) + 1;
-		vgl_fast_memcpy(b->block_name, buf, len);
-		buf += len;
-		b->chain = s->unif_blk;
-		s->unif_blk = b;
-	}
-	s->size = sz - ((uintptr_t)buf - (uintptr_t)in);
-	s->prog = (SceGxmProgram *)vglMalloc(s->size);
-	vgl_fast_memcpy((SceGxmProgram *)s->prog, buf, s->size);
-	backend_register_program(s->prog, &s->id);
-	s->unif_buf_size = backend_program_default_uniforms_size(s->prog);
-	if (matrix_uniforms_num) {
-		uint32_t *_m = (uint32_t *)in + 1;
-		uint32_t *ptr = vglProgramGetParameterBase(s->prog);
-		for (int i = 0; i < matrix_uniforms_num; i++) {
-			matrix_uniform *m = vglMalloc(sizeof(matrix_uniform));
-			m->chain = s->mat;
-			m->ptr = (SceGxmProgramParameter *)(ptr + _m[i] * 4);
-			s->mat = m;
-		}
-	}
+	return GL_TRUE;
 }
 
 #ifdef HAVE_SHADER_CACHE
-#define vgl_compile_shader(shd, sv) compile_shader(shd, sv, fname, fname_len)
-static inline __attribute__((always_inline)) void compile_shader(shader *s, GLboolean save_bindings, char *cache_fname, int fname_len) {
-#else
-#define vgl_compile_shader(shd, sv) compile_shader(shd, sv)
-static inline __attribute__((always_inline)) void compile_shader(shader *s, GLboolean save_bindings) {
+static void get_cache_name(char *name, GLenum type, uint64_t hash) {
+	sprintf(name, "%s/%s/%02X/%016llX.gxp", vgl_shader_cache_path, type == GL_VERTEX_SHADER ? "v" : "f", (uint8_t)(hash >> 56), hash);
+}
+
+static GLboolean load_cached_shader(shader *s) {
+	char name[320];
+	get_cache_name(name, s->type, s->source_hash);
+	SceUID f = sceIoOpen(name, SCE_O_RDONLY, 0777);
+	if (f < 0) {
+		return GL_FALSE;
+	}
+	int size = sceIoLseek(f, 0, SCE_SEEK_END);
+	sceIoLseek(f, 0, SCE_SEEK_SET);
+	void *buf = size > 0 ? vglMalloc(size) : NULL;
+	GLboolean ok = buf && sceIoRead(f, buf, size) == size && unserialize_shader(buf, size, s);
+	sceIoClose(f);
+	if (buf) {
+		vgl_free(buf);
+	}
+	return ok;
+}
+
+static void save_cached_shader(const shader *s) {
+	char name[320];
+	get_cache_name(name, s->type, s->source_hash);
+	char *folder_end = strrchr(name, '/');
+	*folder_end = 0;
+	sceIoMkdir(name, 0777);
+	*folder_end = '/';
+	void *buf = vglMalloc(serialized_shader_size(s));
+	SceUID f = buf ? sceIoOpen(name, SCE_O_CREAT | SCE_O_WRONLY | SCE_O_TRUNC, 0777) : -1;
+	if (f >= 0) {
+		sceIoWrite(f, buf, serialize_shader(buf, s));
+		sceIoClose(f);
+	}
+	if (buf) {
+		vgl_free(buf);
+	}
+}
 #endif
-	// Compiling shader source
-	s->prog = shark_compile_shader_extended((const char *)s->source, &s->size, s->type == GL_FRAGMENT_SHADER ? SHARK_FRAGMENT_SHADER : SHARK_VERTEX_SHADER, compiler_opts, compiler_fastmath, compiler_fastprecision, compiler_fastint);
-	if (s->prog) {
-		vgl_free(s->source);
-		s->source = NULL;
-		SceGxmProgram *res = (SceGxmProgram *)vglMalloc(s->size);
-		vgl_fast_memcpy((void *)res, (void *)s->prog, s->size);
-		int r = backend_register_program(res, &s->id);
-#ifdef LOG_ERRORS
-		if (r) {
-			vgl_log("%s:%d %s: Program failed to register on sceGxm (%s).\n", __FILE__, __LINE__, __func__, get_gxm_error_literal(r));
-		}
-#endif
-		s->unif_buf_size = backend_program_default_uniforms_size(res);
-		s->prog = res;
-		SceShaccCgCompileOutput *cout = (SceShaccCgCompileOutput *)shark_get_internal_compile_output();
-		SceShaccCgParameter param = sceShaccCgGetFirstParameter(cout);
-		while (param) {
-			if (sceShaccCgGetParameterClass(param) == SCE_SHACCCG_PARAMETERCLASS_MATRIX) {
-				matrix_uniform *m = (matrix_uniform *)vglMalloc(sizeof(matrix_uniform));
-				m->ptr = backend_program_find_parameter_by_name(s->prog, sceShaccCgGetParameterName(param));
-				m->chain = s->mat;
-				s->mat = m;
-			} else if (sceShaccCgGetParameterClass(param) == SCE_SHACCCG_PARAMETERCLASS_UNIFORMBLOCK) {
-				block_uniform *b = (block_uniform *)vglMalloc(sizeof(block_uniform));
-				b->idx = sceShaccCgGetParameterBufferIndex(param);
-				strcpy(b->name, sceShaccCgGetParameterName(param));
-				// The user type is the block name
-				const char *block_name = sceShaccCgGetParameterUserType(param);
-				strcpy(b->block_name, block_name ? block_name : "");
-				b->chain = s->unif_blk;
-				s->unif_blk = b;
-			}
-			param = sceShaccCgGetNextParameter(param);
+
+/*
+ * GLSL sources are compiled when a program is linked, because both stages have to agree about the places of the
+ * varyings. So the same source can give different GXPs. Each of them is a variant: a shader without a name for the
+ * application, which lives as long as programs use it
+ */
+static shader *find_variant(GLenum type, uint64_t source_hash, uint64_t text_hash) {
+	for (shader *v = variants; v; v = v->next) {
+		if (v->type == type && (v->source_hash == source_hash || (text_hash && v->text_hash == text_hash))) {
+			return v;
 		}
 	}
-#ifdef HAVE_SHARK_LOG
-	if (s->log) {
-		vgl_free(s->log);
+	return NULL;
+}
+
+static shader *create_variant(const shader *s, uint64_t source_hash) {
+	shader *v = (shader *)vglCalloc(1, sizeof(shader));
+	if (v) {
+		v->type = s->type;
+		v->is_variant = GL_TRUE;
+		v->dirty = GL_TRUE;
+		v->source_hash = source_hash;
+		v->next = variants;
+		variants = v;
 	}
-	s->log = shark_log;
-	shark_log = NULL;
-#endif
-	shark_clear_output();
+	return v;
+}
+
+// Returns NULL on errors. The caller has to give the variant a reference
+static shader *compile_variant(shader *s, const char *other, uint64_t source_hash, GLboolean *is_new, char **log) {
+	const GLboolean is_fragment = s->type == GL_FRAGMENT_SHADER;
+	shader *v = find_variant(s->type, source_hash, 0);
+	if (v) {
+		return v;
+	}
 #ifdef HAVE_SHADER_CACHE
-	if (!s->prog) {
+	if (!(v = create_variant(s, source_hash))) {
+		return NULL;
+	}
+	if (load_cached_shader(v)) {
+		return v;
+	}
+	release_shader(v);
+#endif
+	translated_shader text;
+	if (!translate_glsl(s->source, other, is_fragment, &text, log)) {
+		return NULL;
+	}
+	const uint64_t text_hash = XXH3_64bits_withSeed(text.text, strlen(text.text), text.full_precision);
+	v = find_variant(s->type, source_hash, text_hash);
+	if (!v) {
+		compiled_shader result = {0};
+		if (compile_glsl(&text, is_fragment, GL_TRUE, &result, log) && (v = create_variant(s, source_hash))) {
+			v->text_hash = text_hash;
+			if (set_shader_gxp(v, result.gxp, result.size)) {
+				v->types = result.types;
+				result.types = NULL;
+#ifdef HAVE_GLSL_TEXTURE_SIZE
+				v->sized_samplers_num = text.sized_samplers_num;
+				vgl_fast_memcpy(v->sized_samplers, text.sized_samplers, sizeof(v->sized_samplers));
+#endif
+				*is_new = GL_TRUE;
+			} else {
+				release_shader(v);
+				v = NULL;
+			}
+		}
+		if (result.gxp) {
+			vgl_free(result.gxp);
+		}
+		if (result.types) {
+			vgl_free(result.types);
+		}
+	}
+	vgl_free(text.text);
+	return v;
+}
+
+// Appends a text to the log of a program
+static void add_program_log(program *p, const char *text) {
+	const size_t old = p->log_text ? strlen(p->log_text) : 0;
+	char *all = (char *)vglMalloc(old + strlen(text) + 2);
+	if (!all) {
 		return;
 	}
-	cache_fname[fname_len - 21] = 0;
-	sceIoMkdir(cache_fname, 0777);
-	cache_fname[fname_len - 21] = '/';
-	SceUID f = sceIoOpen(cache_fname, SCE_O_CREAT | SCE_O_WRONLY | SCE_O_TRUNC, 0777);
-	size_t sz;
-	void *buf = serialize_shader(NULL, &sz, s, save_bindings);
-	sceIoWrite(f, buf, sz);
-	sceIoClose(f);
-	vgl_free(buf);
+	all[0] = 0;
+	if (old) {
+		strcpy(all, p->log_text);
+		strcat(all, "\n");
+	}
+	strcat(all, text);
+	if (p->log_text) {
+		vgl_free(p->log_text);
+	}
+	p->log_text = all;
+}
+
+// Finds the shaders with a GXP for the attached ones and gives them a reference. Returns GL_FALSE on errors, with the reason in the log
+static GLboolean get_linkable_shaders(program *p, shader *const attached[2], shader *out[2]) {
+	const char *sources[2] = {attached[0]->source, attached[1]->source};
+	uint64_t hashes[2] = {0, 0};
+	for (int i = 0; i < 2; i++) {
+		if (sources[i]) {
+			hashes[i] = XXH3_64bits(sources[i], strlen(sources[i]));
+		}
+	}
+	GLboolean is_new[2] = {GL_FALSE, GL_FALSE};
+	GLboolean ok = GL_TRUE;
+	for (int i = 0; i < 2; i++) {
+		shader *s = attached[i];
+		out[i] = s;
+		if (sources[i]) {
+			char *log = NULL;
+			const uint64_t pair[2] = {hashes[i], hashes[1 - i]};
+			out[i] = compile_variant(s, sources[1 - i], XXH3_64bits(pair, sizeof(pair)), &is_new[i], &log);
+			s->variant = out[i];
+			s->has_failed = !out[i];
+			set_shader_log(s, log);
+			if (log) {
+				vgl_log("%s:%d: %s: %s shader:\n%s\n", __FILE__, __LINE__, __func__, i ? "Fragment" : "Vertex", log);
+				if (!out[i]) {
+					add_program_log(p, log);
+				}
+				vgl_free(log);
+			}
+			if (!out[i]) {
+				add_program_log(p, i ? "The fragment shader failed to compile." : "The vertex shader failed to compile.");
+				ok = GL_FALSE;
+			}
+		}
+		if (out[i]) {
+			out[i]->ref_counter++;
+		}
+	}
+	if (ok && sources[0] && sources[1] && (is_new[0] || is_new[1])) {
+		char *log = NULL;
+		ok = check_glsl_pair(out[0]->prog, out[0]->size, out[1]->prog, out[1]->size, &log);
+		if (!ok) {
+			add_program_log(p, log ? log : "The two shaders do not fit together.");
+		}
+		if (log) {
+			vgl_free(log);
+		}
+	}
+#ifdef HAVE_SHADER_CACHE
+	for (int i = 0; ok && i < 2; i++) {
+		if (is_new[i]) {
+			save_cached_shader(out[i]);
+		}
+	}
 #endif
+	if (!ok) {
+		unref_shader(out[0]);
+		unref_shader(out[1]);
+	}
+	return ok;
 }
 
 void reset_custom_shaders(void) {
@@ -582,54 +691,6 @@ void reset_custom_shaders(void) {
 		vgl_progs[i].status = PROG_INVALID;
 	}
 }
-
-#ifdef HAVE_SHARK_LOG
-void shark_log_cb(const char *msg, shark_log_level msg_level, int line) {
-	char newline[1024];
-	GLboolean is_extra_line = shark_log ? GL_TRUE : GL_FALSE;
-	switch (msg_level) {
-	case SHARK_LOG_INFO:
-		sprintf(newline, "%sI] %s on line %d.", is_extra_line ? "\n" : "", msg, line);
-#ifdef LOG_ERRORS
-		vgl_log("Shader Compiler: I] %s on line %d.\n", msg, line);
-#endif
-		break;
-	case SHARK_LOG_WARNING:
-		sprintf(newline, "%sW] %s on line %d.", is_extra_line ? "\n" : "", msg, line);
-#ifdef LOG_ERRORS
-		vgl_log("Shader Compiler: W] %s on line %d.\n", msg, line);
-#endif
-		break;
-	case SHARK_LOG_ERROR:
-		sprintf(newline, "%sE] %s on line %d.", is_extra_line ? "\n" : "", msg, line);
-#ifdef LOG_ERRORS
-		vgl_log("Shader Compiler: E] %s on line %d.\n", msg, line);
-#endif
-		break;
-	}
-	uint32_t size = (is_extra_line ? strlen(shark_log) : 0) + strlen(newline);
-	shark_log = shark_log ? vglRealloc(shark_log, size + 1) : vglMalloc(size + 1);
-	if (is_extra_line) {
-		strcat(shark_log, newline);
-	} else {
-		strcpy(shark_log, newline);
-	}
-}
-#elif defined(LOG_ERRORS)
-void shark_log_cb(const char *msg, shark_log_level msg_level, int line) {
-	switch (msg_level) {
-	case SHARK_LOG_INFO:
-		vgl_log("Shader Compiler: I] %s on line %d.\n", msg, line);
-		break;
-	case SHARK_LOG_WARNING:
-		vgl_log("Shader Compiler: W] %s on line %d.\n", msg, line);
-		break;
-	case SHARK_LOG_ERROR:
-		vgl_log("Shader Compiler: E] %s on line %d.\n", msg, line);
-		break;
-	}
-}
-#endif
 
 static inline __attribute__((always_inline)) float *get_uniform_alias_data_ptr(uniform *src, uint32_t cnt, const char *name) {
 	for (int i = 0; i < cnt; i++) {
@@ -675,11 +736,8 @@ static block_uniform *get_block_details(shader *s, const SceGxmProgramParameter 
  * - IMPLEMENTATION STARTS HERE -
  * ------------------------------
  */
-void vglSetupRuntimeShaderCompiler(shark_opt opt_level, int32_t use_fastmath, int32_t use_fastprecision, int32_t use_fastint) {
-	compiler_opts = opt_level;
-	compiler_fastmath = use_fastmath;
-	compiler_fastprecision = use_fastprecision;
-	compiler_fastint = use_fastint;
+void vglSetupRuntimeShaderCompiler(int32_t opt_level, int32_t use_fastmath, int32_t use_fastprecision, int32_t use_fastint) {
+	// vita-shaderc has no such settings
 }
 
 GLuint glCreateShader(GLenum shaderType) {
@@ -737,21 +795,14 @@ void glGetShaderiv(GLuint handle, GLenum pname, GLint *params) {
 		*params = s->type;
 		break;
 	case GL_COMPILE_STATUS:
-		if (glsl_sema_mode == VGL_MODE_POSTPONED && s->is_glsl) {
-			*params = GL_TRUE;
-			break;
-		}
-		*params = s->prog ? GL_TRUE : GL_FALSE;
+		// GLSL is compiled in glLinkProgram. If that has failed, the shader tells it from then on
+		*params = (s->source ? s->is_glsl && !s->has_failed : s->prog != NULL) ? GL_TRUE : GL_FALSE;
 		break;
 	case GL_DELETE_STATUS:
 		*params = s->dirty ? GL_TRUE : GL_FALSE;
 		break;
 	case GL_INFO_LOG_LENGTH:
-#ifdef HAVE_SHARK_LOG
 		*params = s->log ? (strlen(s->log) + 1) : 0;
-#else
-		*params = 0;
-#endif
 		break;
 	case GL_SHADER_SOURCE_LENGTH:
 		*params = s->source ? (strlen(s->source) + 1) : 0;
@@ -771,13 +822,11 @@ void glGetShaderInfoLog(GLuint handle, GLsizei maxLength, GLsizei *length, GLcha
 #endif
 
 	GLsizei len = 0;
-#ifdef HAVE_SHARK_LOG
 	GRAB_SHADER(s, handle)
 	if (s->log && maxLength > 0) {
 		len = min(strlen(s->log), maxLength - 1);
 		vgl_fast_memcpy(infoLog, s->log, len);
 	}
-#endif
 	if (maxLength > 0) {
 		infoLog[len] = 0;
 	}
@@ -848,7 +897,23 @@ void glShaderSource(GLuint handle, GLsizei count, const GLchar *const *string, c
 	}
 
 	s->source[size] = 0;
-	s->size = size;
+	s->variant = NULL;
+	s->has_failed = GL_FALSE;
+	set_shader_log(s, NULL);
+}
+
+// The binary takes the place of the source
+static void load_shader_binary(shader *s, const void *binary, GLsizei length) {
+	if (!unserialize_shader(binary, length, s)) {
+		SET_GL_ERROR(GL_INVALID_VALUE)
+	}
+	if (s->source) {
+		vgl_free(s->source);
+		s->source = NULL;
+	}
+	s->variant = NULL;
+	s->has_failed = GL_FALSE;
+	set_shader_log(s, NULL);
 }
 
 void glShaderBinary(GLsizei count, const GLuint *handles, GLenum binaryFormat, const void *binary, GLsizei length) {
@@ -857,49 +922,22 @@ void glShaderBinary(GLsizei count, const GLuint *handles, GLenum binaryFormat, c
 	// Grabbing passed shader
 	GRAB_SHADER(s, handles[0])
 
-	unserialize_shader((void *)binary, length, s, GL_FALSE);
+	load_shader_binary(s, binary, length);
 }
 
 void glCompileShader(GLuint handle) {
 	THREAD_SAFE()
 
-	// If vitaShaRK is not enabled, we try to initialize it
-	if (!is_shark_online && !start_shader_compiler()) {
-		SET_GL_ERROR(GL_INVALID_OPERATION)
-	}
-	
 	// Grabbing passed shader
 	GRAB_SHADER(s, handle)
-	
-	// If we use VGL_MODE_POSTPONED, we compile shaders in glLinkProgram
-	if (s->is_glsl && glsl_sema_mode == VGL_MODE_POSTPONED) {
-		return;
-	}
 
-#ifdef HAVE_SHADER_CACHE
-	char fname[256];
-	uint64_t hash = XXH3_64bits(s->source, s->size);
-	uint8_t subdir_hash = hash >> 56;
-	int fname_len = sprintf(fname, "%s/%s/%02X/%016llX.gxp", vgl_shader_cache_path, s->type == GL_VERTEX_SHADER ? "v" : "f", subdir_hash, hash);
-	SceUID f = sceIoOpen(fname, SCE_O_RDONLY, 0777);
-	if (f >= 0) {
-		vgl_free(s->source);
-		s->source = NULL;
-		size_t sz = sceIoLseek(f, 0, SCE_SEEK_END);
-		sceIoLseek(f, 0, SCE_SEEK_SET);
-		void *buf = vglMalloc(sz);
-		sceIoRead(f, buf, sz);
-		sceIoClose(f);
-		unserialize_shader(buf, sz, s, GL_FALSE);
-		vgl_free(buf);
-		return;
+	s->has_failed = GL_FALSE;
+	set_shader_log(s, NULL);
+	if (s->source && !s->is_glsl) {
+		set_shader_log(s, "error: Cg sources cannot be compiled. Shaders have to be written in GLSL, see docs/vita-shaderc.md");
+		vgl_log("%s:%d: %s: %s\n", __FILE__, __LINE__, __func__, s->log);
 	}
-#endif
-
-	if (s->is_glsl) {
-		glsl_translator_process(s);
-	}
-	vgl_compile_shader(s, GL_FALSE);
+	// GLSL is compiled in glLinkProgram, when both shaders of the program are known
 }
 
 void glDeleteShader(GLuint shad) {
@@ -939,8 +977,8 @@ void glAttachShader(GLuint prog, GLuint shad) {
 		s->ref_counter++;
 		unref_shader(*used);
 		*used = s;
-		// If the shader has not been compiled yet, attributes are bound in glLinkProgram
-		if (!slot && s->prog) {
+		// For a source, attributes are bound in glLinkProgram
+		if (!slot && s->prog && !s->source) {
 			setup_attribs(p);
 		}
 	}
@@ -1087,17 +1125,17 @@ void glGetProgramBinary(GLuint prog, GLsizei bufSize, GLsizei *length, GLenum *b
 	b[0] = p->attr_highest_idx;
 	vgl_fast_memcpy(&b[1], p->attr, sizeof(SceGxmVertexAttribute) * VERTEX_ATTRIBS_NUM);
 	GLsizei size = sizeof(GLuint) + sizeof(SceGxmVertexAttribute) * VERTEX_ATTRIBS_NUM;
+	// Dumping both shaders, each behind its size
 	uint8_t *buf = (uint8_t *)binary + size;
-
-	// Dumping vertex binary
-	serialize_shader(&buf[sizeof(uint32_t)], (size_t *)buf, p->vshader, GL_FALSE);
-
-	// Dumping fragment binary
-	buf += sizeof(uint32_t) + *(uint32_t *)buf;
-	serialize_shader(&buf[sizeof(uint32_t)], (size_t *)buf, p->fshader, GL_FALSE);
+	const shader *const stages[2] = {p->vshader, p->fshader};
+	for (int i = 0; i < 2; i++) {
+		uint32_t stage_size = serialize_shader(&buf[sizeof(uint32_t)], stages[i]);
+		vgl_fast_memcpy(buf, &stage_size, sizeof(uint32_t));
+		buf += sizeof(uint32_t) + stage_size;
+	}
 
 	if (length) {
-		*length = ((uintptr_t)buf - (uintptr_t)binary) + sizeof(uint32_t) + *(uint32_t *)buf;
+		*length = (uintptr_t)buf - (uintptr_t)binary;
 	}
 }
 
@@ -1130,7 +1168,7 @@ static GLuint load_package_shader(const shader_package *package, int stage, char
 	}
 	s->prog = gxp;
 	s->size = info->gxp_size;
-	s->unif_buf_size = backend_program_default_uniforms_size(gxp);
+	s->unif_buf_size = vglProgramUniformsSize(gxp);
 	s->types = get_package_types(package, stage, backend_program_parameter_count(gxp));
 	return handle;
 }
@@ -1272,9 +1310,7 @@ void glGetProgramiv(GLuint progr, GLenum pname, GLint *params) {
 	// Grabbing passed program
 	GRAB_PROGRAM(p, progr)
 	int i, cnt;
-	matrix_uniform *m;
 	uint32_t *ptr;
-	uint32_t dummy;
 
 	switch (pname) {
 	case GL_LINK_STATUS:
@@ -1289,7 +1325,7 @@ void glGetProgramiv(GLuint progr, GLenum pname, GLint *params) {
 			*params = 0;
 			break;
 		}
-		*params = serialized_shader_size(p->vshader, GL_FALSE, &dummy) + serialized_shader_size(p->fshader, GL_FALSE, &dummy) + sizeof(GLuint) * 3 + sizeof(SceGxmVertexAttribute) * VERTEX_ATTRIBS_NUM;
+		*params = serialized_shader_size(p->vshader) + serialized_shader_size(p->fshader) + sizeof(GLuint) * 3 + sizeof(SceGxmVertexAttribute) * VERTEX_ATTRIBS_NUM;
 		break;
 	case GL_ATTACHED_SHADERS:
 		*params = (p->attached[0] ? 1 : 0) + (p->attached[1] ? 1 : 0);
@@ -1353,10 +1389,9 @@ void glLinkProgram(GLuint progr) {
 	shader *next[2] = {p->attached[0], p->attached[1]};
 #ifndef SKIP_ERROR_HANDLING
 	for (int i = 0; i < 2; i++) {
-		// With VGL_MODE_POSTPONED, GLSL shaders are compiled below
 		if (!next[i]) {
 			p->log = i ? "No fragment shader is attached." : "No vertex shader is attached.";
-		} else if (!next[i]->prog && !(glsl_sema_mode == VGL_MODE_POSTPONED && next[i]->is_glsl && next[i]->source)) {
+		} else if (next[i]->source ? !next[i]->is_glsl : !next[i]->prog) {
 			p->log = i ? "The fragment shader has not been compiled." : "The vertex shader has not been compiled.";
 		}
 		if (p->log) {
@@ -1366,88 +1401,33 @@ void glLinkProgram(GLuint progr) {
 	}
 #endif
 
-	// From here on, the program uses the attached shaders
-	if (p->vshader != next[0] || p->fshader != next[1]) {
-		next[0]->ref_counter++;
-		next[1]->ref_counter++;
+	// GLSL is compiled now. If that fails, the program keeps what it had
+	shader *used[2];
+	if (p->log_text) {
+		vgl_free(p->log_text);
+		p->log_text = NULL;
+	}
+	if (!get_linkable_shaders(p, next, used)) {
+		p->log = p->log_text ? p->log_text : "The shaders cannot be compiled.";
+		vgl_log("%s:%d: %s: %s\n", __FILE__, __LINE__, __func__, p->log);
+		return;
+	}
+
+	// From here on, the program uses these shaders
+	if (p->vshader != used[0] || p->fshader != used[1]) {
 		release_link_data(p);
 		p->status = PROG_UNLINKED;
 		unref_shader(p->vshader);
 		unref_shader(p->fshader);
-		p->vshader = next[0];
-		p->fshader = next[1];
-		if (p->vshader->prog) {
+		p->vshader = used[0];
+		p->fshader = used[1];
+		setup_attribs(p);
+	} else {
+		unref_shader(used[0]);
+		unref_shader(used[1]);
+		if (next[0]->source) {
 			setup_attribs(p);
 		}
-	}
-
-	// With VGL_MODE_POSTPONED we perform shaders translation+compilation and attributes binding prior actual program linking
-	if (glsl_sema_mode == VGL_MODE_POSTPONED && (p->vshader->is_glsl || p->fshader->is_glsl)) {
-		glsl_sema_mode = VGL_MODE_SHADER_PAIR;
-#ifdef HAVE_SHADER_CACHE
-		char frag_fname[256], vert_fname[256];
-		int fname_len;
-		char *fname;
-		if (!p->vshader->prog) {
-			uint64_t hash = XXH3_64bits(p->vshader->source, p->vshader->size);
-			uint8_t subdir_hash = hash >> 56;
-			fname_len = sprintf(vert_fname, "%s/v/%02X/%016llX.gxp", vgl_shader_cache_path, subdir_hash, hash);
-			SceUID f = sceIoOpen(vert_fname, SCE_O_RDONLY, 0777);
-			if (f >= 0) {
-				size_t sz = sceIoLseek(f, 0, SCE_SEEK_END);
-				sceIoLseek(f, 0, SCE_SEEK_SET);
-				void *buf = vglMalloc(sz);
-				sceIoRead(f, buf, sz);
-				sceIoClose(f);
-				unserialize_shader(buf, sz, p->vshader, GL_TRUE);
-				vgl_free(buf);
-			}
-		}
-		if (!p->fshader->prog) {
-			uint64_t hash = XXH3_64bits(p->fshader->source, p->fshader->size);
-			uint8_t subdir_hash = hash >> 56;
-			fname_len = sprintf(frag_fname, "%s/f/%02X/%016llX.gxp", vgl_shader_cache_path, subdir_hash, hash);
-			SceUID f = sceIoOpen(frag_fname, SCE_O_RDONLY, 0777);
-			if (f >= 0) {
-				size_t sz = sceIoLseek(f, 0, SCE_SEEK_END);
-				sceIoLseek(f, 0, SCE_SEEK_SET);
-				void *buf = vglMalloc(sz);
-				sceIoRead(f, buf, sz);
-				sceIoClose(f);
-				unserialize_shader(buf, sz, p->fshader, GL_TRUE);
-				vgl_free(buf);
-			}
-		}
-#endif
-		if (!p->vshader->prog || !p->fshader->prog) {
-			if (p->vshader->is_glsl || p->fshader->is_glsl) {
-				glsl_translator_set_process(p->vshader, p->fshader);
-			}
-			if (!p->vshader->prog) {
-#ifdef HAVE_SHADER_CACHE
-				fname = vert_fname;
-#endif
-				vgl_compile_shader(p->vshader, GL_TRUE);
-			}
-			if (!p->fshader->prog) {
-#ifdef HAVE_SHADER_CACHE
-				fname = frag_fname;
-#endif
-				vgl_compile_shader(p->fshader, GL_TRUE);
-			}
-#ifndef SKIP_ERROR_HANDLING
-			if (!p->vshader->prog || !p->fshader->prog) {
-				p->log = p->fshader->prog ? "The vertex shader failed to compile." : "The fragment shader failed to compile.";
-				vgl_log("%s:%d: %s: %s\n", __FILE__, __LINE__, __func__, p->log);
-				glsl_sema_mode = VGL_MODE_POSTPONED;
-				return;
-			}
-#endif
-		}
-
-		// The attributes are known only now
-		setup_attribs(p);
-		glsl_sema_mode = VGL_MODE_POSTPONED;
 	}
 
 	// Linking the same shaders again keeps all locations and only resets the uniforms
@@ -1574,19 +1554,6 @@ void glLinkProgram(GLuint progr) {
 					uniform *u2 = &p->frag_uniforms[j];
 					if (u2->sampler == u1->sampler && u2->type == UNIFORM_DATA) {
 						u1->fptr = u2->fptr;
-						break;
-					}
-				}
-			}
-		}
-#endif
-#ifdef HAVE_FFP_SHADER_SUPPORT
-		for (int i = 0; i < FFP_BINDS_NUM; i++) {
-			SceGxmProgramParameter *param = backend_program_find_parameter_by_name(p->fshader->prog, ffp_bind_names[i]);
-			if (param) {
-				for (int j = 0; j < p->frag_uniforms_num; j++) {
-					if (p->frag_uniforms[j].ptr == param) {
-						p->ffp_binds[i] = &p->frag_uniforms[j];
 						break;
 					}
 				}
@@ -1764,23 +1731,6 @@ GLint glGetUniformLocation(GLuint prog, const GLchar *name) {
 	uniform_location ret;
 #endif
 
-	// texture, sampler and matrix are reserved keywords in CG but are not in GLSL. GXPs of other compilers may use them
-	const char *cg_name = NULL;
-	if (!strcmp(name, "texture")) {
-		cg_name = "vgl_tex";
-	} else if (!strcmp(name, "Texture")) {
-		cg_name = "Vgl_tex";
-	} else if (!strcmp(name, "matrix")) {
-		cg_name = "_matrix";
-	} else if (!strcmp(name, "Matrix")) {
-		cg_name = "_Matrix";
-	} else if (!strcmp(name, "sampler")) {
-		cg_name = "_sampler";
-	}
-	if (cg_name && !backend_program_find_parameter_by_name(p->vshader->prog, name) && !backend_program_find_parameter_by_name(p->fshader->prog, name)) {
-		name = cg_name;
-	}
-
 	// Checking if parameter is a vertex or fragment related one
 	uniform *j;
 	uint32_t cnt;
@@ -1934,11 +1884,6 @@ static int read_uniform(GLuint prog, GLint location, double *values) {
 	const SceGxmParameterType type = backend_param_type(u->ptr);
 	int size = backend_param_component_count(u->ptr), columns = 1;
 	const shader *owner = u->vptr ? p->vshader : p->fshader;
-	for (matrix_uniform *m = owner->mat; m; m = (matrix_uniform *)m->chain) {
-		if (m->ptr == u->ptr) {
-			columns = min(backend_param_array_size(u->ptr), size);
-		}
-	}
 	int width = type == SCE_GXM_PARAMETER_TYPE_F32 || type == SCE_GXM_PARAMETER_TYPE_S32 || type == SCE_GXM_PARAMETER_TYPE_U32 ? 4 : (type == SCE_GXM_PARAMETER_TYPE_U8 || type == SCE_GXM_PARAMETER_TYPE_S8 ? 1 : 2);
 	int stride = size < 3 ? (type == SCE_GXM_PARAMETER_TYPE_F16 ? 8 : 2 * width) : 4 * width;
 	const param_type *known = get_param_type(owner, u->ptr);
@@ -2940,26 +2885,6 @@ void glGetActiveUniform(GLuint prog, GLuint index, GLsizei bufSize, GLsizei *len
 	} else {
 		*size = backend_param_array_size(u->ptr);
 		*type = gxm_unif_type_to_gl(backend_param_type(u->ptr), backend_param_component_count(u->ptr), size);
-		if (*type >= GL_FLOAT_VEC2 && *type <= GL_FLOAT_VEC4 && *size > 1) {
-			matrix_uniform *m = p->vshader->mat;
-			while (m) {
-				if (m->ptr == u->ptr) {
-					gxm_unif_to_mat(type, size);
-					break;
-				}
-				m = (matrix_uniform *)m->chain;
-			}
-			if (!m) {
-				m = p->fshader->mat;
-				while (m) {
-					if (m->ptr == u->ptr) {
-						gxm_unif_to_mat(type, size);
-						break;
-					}
-					m = (matrix_uniform *)m->chain;
-				}
-			}
-		}
 	}
 	
 	// Copying uniform name
@@ -2969,17 +2894,6 @@ void glGetActiveUniform(GLuint prog, GLuint index, GLsizei bufSize, GLsizei *len
 		}
 		return;
 	}
-	// texture, sampler and matrix are reserved keywords in CG but are not in GLSL
-	if (!strcmp(pname, "vgl_tex")) {
-		pname = "texture";
-	} else if (!strcmp(pname, "Vgl_tex")) {
-		pname = "Texture";
-	} else if (!strcmp(pname, "_matrix")) {
-		pname = "matrix";
-	} else if (!strcmp(pname, "_sampler")) {
-		pname = "sampler";
-	}
-
 	bufSize = min(strlen(pname), bufSize - 1);
 	if (length) {
 		*length = bufSize;
@@ -3158,52 +3072,32 @@ void vglGetShaderBinary(GLuint handle, GLsizei bufSize, GLsizei *length, void *b
 	// Grabbing passed shader
 	GRAB_SHADER(s, handle)
 
-#ifndef SKIP_ERROR_HANDLING
-	if (s->prog == NULL) {
+	// A source gives what the last glLinkProgram has made of it
+	const shader *compiled = s->source ? s->variant : s;
+	if (!compiled || !compiled->prog) {
 		SET_GL_ERROR(GL_INVALID_OPERATION)
 	}
-#endif
-
-	size_t sz;
-	serialize_shader(binary, length ? (size_t *)length : &sz, s, GL_FALSE);
+	GLsizei size = serialized_shader_size(compiled);
+	if (size > bufSize) {
+		SET_GL_ERROR(GL_INVALID_OPERATION)
+	}
+	serialize_shader(binary, compiled);
+	if (length) {
+		*length = size;
+	}
 }
 
+// Both shaders of a program connect their varyings by name, so that these have nothing to do
 void vglAddSemanticBinding(const GLchar *const *varying, GLint index, GLenum type) {
-	THREAD_SAFE()
-
-#ifndef SKIP_ERROR_HANDLING
-	if (glsl_custom_bindings_num >= MAX_CUSTOM_BINDINGS) {
-		vgl_log("%s:%d %s: Too many custom bindings supplied. Consider increasing MAX_CUSTOM_BINDINGS.\n", __FILE__, __LINE__, __func__);
-		return;
-	}			
-#endif
-	strcpy(glsl_custom_bindings[glsl_custom_bindings_num].name, varying);
-	glsl_custom_bindings[glsl_custom_bindings_num].idx = index;
-	glsl_custom_bindings[glsl_custom_bindings_num].type = type;
-	glsl_custom_bindings[glsl_custom_bindings_num++].ref_idx = glsl_current_ref_idx;
 }
 
 void vglAddSemanticBindingHint(const GLchar *const *varying, GLenum type) {
-	THREAD_SAFE()
-
-#ifndef SKIP_ERROR_HANDLING
-	if (glsl_custom_bindings_num >= MAX_CUSTOM_BINDINGS) {
-		vgl_log("%s:%d %s: Too many custom bindings supplied. Consider increasing MAX_CUSTOM_BINDINGS.\n", __FILE__, __LINE__, __func__);
-		return;
-	}			
-#endif
-	strcpy(glsl_custom_bindings[glsl_custom_bindings_num].name, varying);
-	glsl_custom_bindings[glsl_custom_bindings_num].idx = -1;
-	glsl_custom_bindings[glsl_custom_bindings_num].type = type;
-	glsl_custom_bindings[glsl_custom_bindings_num++].ref_idx = glsl_current_ref_idx;
-}
-
-void vglUseLowPrecision(GLboolean val) {
-	glsl_precision_low = val;
 }
 
 void vglSetSemanticBindingMode(GLenum mode) {
-	glsl_sema_mode = mode;
+}
+
+void vglUseLowPrecision(GLboolean val) {
 }
 
 void vglOverrideTexFormat(GLenum target) {
@@ -3227,9 +3121,5 @@ void vglShaderGxpBinary(GLsizei count, const GLuint *handles, const void *binary
 	// Grabbing passed shader
 	GRAB_SHADER(s, handles[0])
 	
-	s->size = length;
-	s->prog = (SceGxmProgram *)vglMalloc(s->size);
-	vgl_fast_memcpy((SceGxmProgram *)s->prog, binary, s->size);
-	backend_register_program(s->prog, &s->id);
-	s->unif_buf_size = backend_program_default_uniforms_size(s->prog);
+	load_shader_binary(s, binary, length);
 }

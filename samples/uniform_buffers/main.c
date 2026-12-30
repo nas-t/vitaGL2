@@ -3,32 +3,30 @@
 #include <vitasdk.h>
 #include <vitaGL.h>
 
-char *frag_shader = " \
-	float3 in TexCoord : TEXCOORD0; \
-	uniform BlobSettings { \
-		float4 InnerColor; \
-		float4 OuterColor; \
-		float RadiusInner; \
-		float RadiusOuter; \
-	} BlobSettings : BUFFER[0]; \
-	float4 main() : COLOR { \
-		float dx = TexCoord.x - 0.5; \
-		float dy = TexCoord.y - 0.5; \
-		float dist = sqrt(dx * dx + dy * dy); \
-		return lerp( \
-			BlobSettings.InnerColor, \
-			BlobSettings.OuterColor, \
-			smoothstep(BlobSettings.RadiusInner, \
-			BlobSettings.RadiusOuter, dist)); \
-	}";
-	
-char *vert_shader = " \
-	float3 out TexCoord: TEXCOORD0; \
-	float4 out gl_Position : POSITION; \
-	void main(float3 VertexPosition, float3 VertexTexCoord) { \
-		TexCoord = VertexTexCoord; \
-		gl_Position = float4(VertexPosition, 1.0); \
-	}";	
+const char *frag_shader =
+	"#version 450\n"
+	"layout(location = 0) in vec3 TexCoord;\n"
+	"layout(location = 0) out vec4 FragColor;\n"
+	"layout(std140) uniform BlobSettings {\n"
+	"\tvec4 InnerColor;\n"
+	"\tvec4 OuterColor;\n"
+	"\tfloat RadiusInner;\n"
+	"\tfloat RadiusOuter;\n"
+	"};\n"
+	"void main() {\n"
+	"\tfloat dist = distance(TexCoord.xy, vec2(0.5));\n"
+	"\tFragColor = mix(InnerColor, OuterColor, smoothstep(RadiusInner, RadiusOuter, dist));\n"
+	"}\n";
+
+const char *vert_shader =
+	"#version 450\n"
+	"layout(location = 0) in vec3 VertexPosition;\n"
+	"layout(location = 1) in vec3 VertexTexCoord;\n"
+	"layout(location = 0) out vec3 TexCoord;\n"
+	"void main() {\n"
+	"\tTexCoord = VertexTexCoord;\n"
+	"\tgl_Position = vec4(VertexPosition, 1.0);\n"
+	"}\n";
 
 int main() {
 	// Initializing graphics device
@@ -39,10 +37,10 @@ int main() {
 	glClearColor(0.26f, 0.46f, 0.98f, 1.0f);
 	
 	// Compiling our shaders
-	GLuint vshad = glCreateShader(GL_CG_VERTEX_SHADER_EXT);
+	GLuint vshad = glCreateShader(GL_VERTEX_SHADER);
 	glShaderSource(vshad, 1, &vert_shader, NULL);
 	glCompileShader(vshad);
-	GLuint fshad = glCreateShader(GL_CG_FRAGMENT_SHADER_EXT);
+	GLuint fshad = glCreateShader(GL_FRAGMENT_SHADER);
 	glShaderSource(fshad, 1, &frag_shader, NULL);
 	glCompileShader(fshad);
 	

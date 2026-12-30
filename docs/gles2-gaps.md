@@ -55,6 +55,8 @@ None. What works differently from the specification is listed below.
 * DXT3, DXT5 and RGTC2 textures whose sides are powers of two arrive in the GPU's memory. In vitaGL the transfer refused most of
   them without an error, because the data was not aligned to 16 bytes, and the texture showed old memory. The same happened to
   levels smaller than a block, and sometimes to the level before the last one of any compressed texture.
+* A new equation of `glClipPlane` counts for the next draw. vitaGL marked the wrong uniform as changed and could clip with the
+  old plane until something else changed.
 * `vglSetDisplayBufferCount` ignores numbers the library has no room for.
 
 ## Known differences from the specification
@@ -78,10 +80,16 @@ None. What works differently from the specification is listed below.
   factor counts as one.
 * `GL_SAMPLE_ALPHA_TO_COVERAGE` does not exist (`GL_INVALID_ENUM`).
 * `glValidateProgram` only repeats the result of the link.
-* Fixed function drawing makes its Cg shaders at run time and therefore needs `libshacccg.suprx`.
+* Fixed function drawing makes its shaders at run time. The first draw with a new state waits for the compiler, see
+  [vita-shaderc.md](vita-shaderc.md).
+* Fog takes (z + w) / 2 in clip coordinates for the distance to the eye, not the distance itself, like vitaGL.
+* Shader sources in Cg are refused. GLSL has to be version 1.00 of OpenGL ES or 4.50; what the compiler cannot do is listed in
+  [vita-shaderc.md](vita-shaderc.md).
+* `glCompileShader` only takes the source. Errors in it appear at `glLinkProgram`, because both shaders are needed for the
+  places of the varyings. Until then `GL_COMPILE_STATUS` is true.
 * `glGetString(GL_VERSION)` says OpenGL ES 2.0 although the points above are open.
 
 ## To be measured on the Vita
 
-* The distance between the elements of scalar uniform arrays in GXPs of Sony's compiler. vitaGL assumes 8 bytes for
+* The distance between the elements of scalar uniform arrays in GXPs of other compilers. vitaGL assumes 8 bytes for
   `float`; that is kept for parameters with fewer than four components.

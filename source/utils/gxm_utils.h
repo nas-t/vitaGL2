@@ -170,6 +170,8 @@ static inline __attribute__((always_inline)) void vglInitSwizzledTexture(SceGxmT
 	tex->control_words[2] = (uint32_t)data & 0xFFFFFFFC;
 	tex->control_words[3] = ((texFormat & 0x7000) << 16) | 0x80000000;
 }
+uint32_t vglProgramUniformsSize(const SceGxmProgram *program); // Bytes that all plain uniforms of a program need
+
 static inline __attribute__((always_inline)) uint32_t *vglProgramGetParameterBase(const SceGxmProgram *program) {
 	uint32_t *ptr = (uint32_t *)program + 10;
 	return (uint32_t *)((uint32_t)ptr + *ptr);

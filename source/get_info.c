@@ -24,7 +24,6 @@
 #include <string.h>
 
 #include "shared.h"
-#include "utils/glsl_utils.h"
 
 #define COMPRESSED_TEXTURE_FORMATS_NUM 27 // The number of supported texture formats
 
@@ -222,20 +221,19 @@ void glGetShaderPrecisionFormat(GLenum shaderType, GLenum precisionType, GLint *
 	}
 #endif
 
-	// Precision qualifiers are ignored by default: everything is calculated with 32 bits.
-	// With vglUseLowPrecision, everything has 16 bits instead.
+	// Everything is calculated with 32 bits, whatever the precision qualifiers say
 	switch (precisionType) {
 	case GL_LOW_FLOAT:
 	case GL_MEDIUM_FLOAT:
 	case GL_HIGH_FLOAT:
-		range[0] = range[1] = glsl_precision_low ? 15 : 127;
-		*precision = glsl_precision_low ? 10 : 23;
+		range[0] = range[1] = 127;
+		*precision = 23;
 		break;
 	case GL_LOW_INT:
 	case GL_MEDIUM_INT:
 	case GL_HIGH_INT:
-		range[0] = glsl_precision_low ? 15 : 31;
-		range[1] = glsl_precision_low ? 14 : 30;
+		range[0] = 31;
+		range[1] = 30;
 		*precision = 0;
 		break;
 	default:

@@ -626,8 +626,6 @@ gears_idle(void)
    }
 }
 
-//#define USE_GLSL_TRANSLATOR
-#ifdef USE_GLSL_TRANSLATOR
 static const char vertex_shader[] =
 "attribute vec3 position;\n"
 "attribute vec3 normal;\n"
@@ -650,32 +648,6 @@ static const char fragment_shader[] =
 "{\n"
 "    gl_FragColor = Color;\n"
 "}";
-#else
-static const char vertex_shader[] =
-"void main(\n"
-"float3 position,\n"
-"float3 normal,\n"
-"uniform float4x4 ModelViewProjectionMatrix,\n"
-"uniform float4x4 NormalMatrix,\n"
-"float4 out gl_Position : POSITION,\n"
-"uniform float4 LightSourcePosition,\n"
-"uniform float4 MaterialColor,\n"
-"float4 out Color : COLOR)\n"
-"{\n"
-"    float3 N = normalize(mul( float4(normal, 1.0), NormalMatrix).xyz);\n"
-"    float3 L = normalize(LightSourcePosition.xyz);\n"
-"    float diffuse = max(dot(N, L), 0.0);\n"
-"    Color = diffuse * MaterialColor;\n"
-"    gl_Position = mul(float4(position, 1.0), ModelViewProjectionMatrix);\n"
-"}";
-
-static const char fragment_shader[] =
-"float4 main(\n"
-"float4 Color : COLOR)\n"
-"{\n"
-"    return Color;\n"
-"}";
-#endif
 
 static void
 gears_init(void)
@@ -689,21 +661,13 @@ gears_init(void)
 
    /* Compile the vertex shader */
    p = vertex_shader;
-#ifdef USE_GLSL_TRANSLATOR
    v = glCreateShader(GL_VERTEX_SHADER);
-#else
-   v = glCreateShader(GL_CG_VERTEX_SHADER_EXT);
-#endif
    glShaderSource(v, 1, &p, NULL);
    glCompileShader(v);
 
    /* Compile the fragment shader */
    p = fragment_shader;
-#ifdef USE_GLSL_TRANSLATOR
    f = glCreateShader(GL_FRAGMENT_SHADER);
-#else
-   f = glCreateShader(GL_CG_FRAGMENT_SHADER_EXT);
-#endif
    glShaderSource(f, 1, &p, NULL);
    glCompileShader(f);
 

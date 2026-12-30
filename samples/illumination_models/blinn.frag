@@ -1,3 +1,5 @@
+precision highp float;
+
 /*
  * Blinn-Phong illumination model
  * Formula: Lf = Le + kaLa + Li(kdLd(l * n) + ksLs(n * h) ^ a)
@@ -12,36 +14,36 @@ uniform float Ks;
 uniform float shininess;
 
 // Ambient, diffuse and specular components
-uniform float3 ambientColor; // 'La' in the formula
-uniform float3 diffuseColor; // 'Ld' in the formula
-uniform float3 specularColor; // 'Ls' in the formula
+uniform vec3 ambientColor; // 'La' in the formula
+uniform vec3 diffuseColor; // 'Ld' in the formula
+uniform vec3 specularColor; // 'Ls' in the formula
 
-float4 main(
-	float3 lightDir : TEXCOORD0,
-	float3 vNormal : TEXCOORD1,
-	float3 vViewPosition : TEXCOORD2
-) {
+varying vec3 lightDir;
+varying vec3 vNormal;
+varying vec3 vViewPosition;
+
+void main() {
 	// Weighting ambient component
-	float3 color = Ka * ambientColor;
+	vec3 color = Ka * ambientColor;
 	
-	float3 n = normalize(vNormal);
-	float3 l = normalize(lightDir);
-	float NdotL = max(dot(l, n), 0.0f);
+	vec3 n = normalize(vNormal);
+	vec3 l = normalize(lightDir);
+	float NdotL = max(dot(l, n), 0.0);
 	
 	// Calculating specular component if the angle between light vector and fragment normal is positive
-	if (NdotL > 0.0f) {
-		float3 v = normalize(vViewPosition);
+	if (NdotL > 0.0) {
+		vec3 v = normalize(vViewPosition);
 		
 		// Calculating half vector
-		float3 h = normalize(l + v);
+		vec3 h = normalize(l + v);
 		
 		// Calculating specular component
-		float NdotH = max(dot(h, n), 0.0f);
+		float NdotH = max(dot(h, n), 0.0);
 		float specular = pow(NdotH, shininess); // (n * h) ^ a
 		
 		// Adding diffuse and specular component contribution to the final fragment color
-		color += float3(Kd * diffuseColor * NdotL + Ks * specularColor * specular);
+		color += Kd * diffuseColor * NdotL + Ks * specularColor * specular;
 	}
 	
-	return float4(color, 1.0f);
+	gl_FragColor = vec4(color, 1.0);
 }

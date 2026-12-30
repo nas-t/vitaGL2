@@ -4,7 +4,7 @@
 
 A pool with a simulated water surface, ray traced reflections and refractions, caustics and soft shadows. It uses what
 OpenGL ES 2.0 applications need: shaders in GLSL ES 1.00, half float render targets, textures in the vertex shader, cube
-maps, derivatives. All shaders are compiled on the PC with vita-shaderc, so `libshacccg.suprx` is not needed.
+maps, derivatives. All shaders are compiled on the PC with vita-shaderc, so the program contains no compiler.
 
 `VITASDK` and `VITA_SHADERC` (commit `05d1e7f` or newer) must be set:
 

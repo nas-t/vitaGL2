@@ -136,8 +136,8 @@ void loadShader(const char *name, int type) {
 	fclose(f);
 	
 	// Create required shaders and program
-	vshaders[type] = glCreateShader(GL_CG_VERTEX_SHADER_EXT);
-	fshaders[type] = glCreateShader(GL_CG_FRAGMENT_SHADER_EXT);
+	vshaders[type] = glCreateShader(GL_VERTEX_SHADER);
+	fshaders[type] = glCreateShader(GL_FRAGMENT_SHADER);
 	programs[type] = glCreateProgram();
 	
 	// Compiling vertex shader
@@ -472,7 +472,7 @@ int main() {
 		glUniformMatrix3fv(geo_norm, 1, GL_FALSE, glm::value_ptr(cubeNormalMatrix));
 		drawModel(&cube);
 		// Drawing sphere
-		glUniform1i(geo_invert, 0); // Back to standard normals calculation
+		glUniform1f(geo_invert, 0.0f); // Back to standard normals calculation
 		sphereModelMatrix = glm::mat4(1.0f);
 		sphereNormalMatrix = glm::mat3(1.0f);
 		sphereModelMatrix = glm::translate(sphereModelMatrix, glm::vec3(-3.0f, 0.3f, 0.0f));

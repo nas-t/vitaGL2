@@ -9,7 +9,7 @@ what a GXP file does not say: the types of OpenGL, the names of the source and w
 ```c
 GLuint p = glCreateProgram();
 glBindAttribLocation(p, 0, "position");                 // optional, as before glLinkProgram
-glProgramBinary(p, GL_PROGRAM_PACKAGE_VGL, data, size); // libshacccg.suprx is not needed
+glProgramBinary(p, GL_PROGRAM_PACKAGE_VGL, data, size); // nothing is compiled on the console
 glGetProgramiv(p, GL_LINK_STATUS, &ok);
 if (!ok) glGetProgramInfoLog(p, sizeof(text), NULL, text);
 ```
@@ -24,7 +24,7 @@ if (!ok) glGetProgramInfoLog(p, sizeof(text), NULL, text);
 
 vita-shaderc has no such format itself. If it gets one, the tool can become a thin layer or go away. vitaGL2 contains no
 GLSL compiler for packages. Errors in the GLSL appear on the PC when the package is made, with file and line. Errors when
-loading appear in the info log of the program.
+loading appear in the info log of the program. `NO_RUNTIME_COMPILER=1` leaves the compiler out of the library.
 
 ## What packages add to plain GXP files
 

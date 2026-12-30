@@ -1,69 +1,64 @@
 /*
- * GL_ADD
+ * This file is part of vitaGL2
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Lesser General Public License as published
+ * by the Free Software Foundation, version 3 of the License, or (at your
+ * option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
+
+/*
+ * tex_env.h:
+ * The texture environments in GLSL. texcol is the color of the texture, prepass the result of the unit before it
+ */
+
 const char *add_src =
-R"(float4 texenv3(sampler2D tex, float2 texcoord, float4 prepass, float4 fragcol, float4 texenvcol) {
-	float4 res = tex2D(tex, texcoord);
-	res.rgb = clamp(res.rgb + prepass.rgb, 0.0, 1.0);
-	res.a = res.a * prepass.a;
-	return res;
+R"(COLOR vec4 texenv3(COLOR vec4 texcol, COLOR vec4 prepass, COLOR vec4 fragcol, COLOR vec4 texenvcol) {
+	return vec4(clamp(texcol.rgb + prepass.rgb, 0.0, 1.0), texcol.a * prepass.a);
 }
 )";
 
-/*
- * GL_BLEND
- */
 const char *blend_src =
-R"(float4 texenv2(sampler2D tex, float2 texcoord, float4 prepass, float4 fragcol, float4 texenvcol) {
-	float4 res = tex2D(tex, texcoord);
-	res.rgb = lerp(prepass.rgb, texenvcol.rgb, res.rgb);
-	res.a = res.a * prepass.a;
-	return res;
+R"(COLOR vec4 texenv2(COLOR vec4 texcol, COLOR vec4 prepass, COLOR vec4 fragcol, COLOR vec4 texenvcol) {
+	return vec4(mix(prepass.rgb, texenvcol.rgb, texcol.rgb), texcol.a * prepass.a);
 }
 )";
 
-/*
- * GL_DECAL
- */
 const char *decal_src =
-R"(float4 texenv1(sampler2D tex, float2 texcoord, float4 prepass, float4 fragcol, float4 texenvcol) {
-	float4 res = tex2D(tex, texcoord);
-	res.rgb = lerp(prepass.rgb, res.rgb, res.a);
-	res.a = prepass.a;
-	return res;
+R"(COLOR vec4 texenv1(COLOR vec4 texcol, COLOR vec4 prepass, COLOR vec4 fragcol, COLOR vec4 texenvcol) {
+	return vec4(mix(prepass.rgb, texcol.rgb, texcol.a), prepass.a);
 }
 )";
 
-/*
- * GL_MODULATE
- */
 const char *modulate_src =
-R"(float4 texenv0(sampler2D tex, float2 texcoord, float4 prepass, float4 fragcol, float4 texenvcol) {
-	return tex2D(tex, texcoord) * prepass;
+R"(COLOR vec4 texenv0(COLOR vec4 texcol, COLOR vec4 prepass, COLOR vec4 fragcol, COLOR vec4 texenvcol) {
+	return texcol * prepass;
 }
 )";
 
-/*
- * GL_REPLACE
- */
 const char *replace_src =
-R"(float4 texenv4(sampler2D tex, float2 texcoord, float4 prepass, float4 fragcol, float4 texenvcol) {
-	return tex2D(tex, texcoord);
+R"(COLOR vec4 texenv4(COLOR vec4 texcol, COLOR vec4 prepass, COLOR vec4 fragcol, COLOR vec4 texenvcol) {
+	return texcol;
 }
 )";
 
 #ifndef DISABLE_TEXTURE_COMBINER
-/*
- * GL_COMBINE
- */
 const char *calc_funcs[] = {
 	"%s * %s", // GL_MODULATE
-	"%s + %s - 0.5f", // GL_ADD_SIGNED
-	"(%s * %s + %s * (1 - %s))", // GL_INTERPOLATE
+	"%s + %s - 0.5", // GL_ADD_SIGNED
+	"(%s * %s + %s * (1.0 - %s))", // GL_INTERPOLATE
 	"%s + %s", // GL_ADD
 	"%s", // GL_REPLACE
 	"%s - %s", // GL_SUBTRACT
-	"4 * dot(%s - 0.5f, %s - 0.5f)", // GL_DOT3_RGB
+	"4.0 * dot(vec3(%s) - 0.5, vec3(%s) - 0.5)", // GL_DOT3_RGB
 };
 
 const char *operands[] = {
@@ -75,34 +70,23 @@ const char *operands[] = {
 
 const char *op_modes[] = {
 	"%s.rgb", // GL_SRC_COLOR
-	"(1 - %s.rgb)", // GL_ONE_MINUS_SRC_COLOR
+	"(1.0 - %s.rgb)", // GL_ONE_MINUS_SRC_COLOR
 	"%s.a", // GL_SRC_ALPHA
-	"(1 - %s.a)" // GL_ONE_MINUS_SRC_ALPHA
+	"(1.0 - %s.a)" // GL_ONE_MINUS_SRC_ALPHA
 };
 
 const char *combine_src =
-R"(float4 texenv5%d(sampler2D tex, float2 texcoord, float4 prepass, float4 fragcol, float4 texenvcol) {
-	float4 texcol = tex2D(tex, texcoord);
-	float4 res;
-	
-	res.rgb = (%s) * %cpass%d_scale.x;
-	res.a = (%s) * %cpass%d_scale.y;
-	
-	return clamp(res, 0.0f, 1.0f);
+R"(COLOR vec4 texenv5%d(COLOR vec4 texcol, COLOR vec4 prepass, COLOR vec4 fragcol, COLOR vec4 texenvcol) {
+	COLOR vec3 rgb = vec3(%s) * %cpass%d_scale.x;
+	COLOR float a = (%s) * %cpass%d_scale.y;
+	return clamp(vec4(rgb, a), 0.0, 1.0);
 }
 )";
 
 const char *combine_dot3_rgba_src =
-R"(float4 texenv5%d(sampler2D tex, float2 texcoord, float4 prepass, float4 fragcol, float4 texenvcol) {
-	float4 texcol = tex2D(tex, texcoord);
-	float4 res;
-	
-	float v = (%s);
-	res.rgb = float3(v, v, v) * %cpass%d_scale.x;
-	res.a = v * %cpass%d_scale.y;
-	
-	return clamp(res, 0.0f, 1.0f);
+R"(COLOR vec4 texenv5%d(COLOR vec4 texcol, COLOR vec4 prepass, COLOR vec4 fragcol, COLOR vec4 texenvcol) {
+	COLOR float v = %s;
+	return clamp(vec4(vec3(v) * %cpass%d_scale.x, v * %cpass%d_scale.y), 0.0, 1.0);
 }
 )";
-
 #endif

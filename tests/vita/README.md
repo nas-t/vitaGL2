@@ -1,10 +1,12 @@
 # Tests on a real Vita
 
-The same program is built with the original vitaGL (`0346b5f`) and with vitaGL2. It draws 17 scenes and checks 127
-results against what OpenGL ES 2.0 defines, runs four stress tests and measures the speed. `run.py` then compares the
-pictures of both versions, and those of vitaGL2 with the ones in `expected`. All shaders are compiled on the PC.
+The same program is built with the original vitaGL (`0346b5f`) and with vitaGL2. It draws 20 scenes and checks 169
+results against what OpenGL ES 2.0 defines, runs its stress tests and measures the speed. `run.py` then compares the
+pictures of both versions, and those of vitaGL2 with the ones in `expected`. The shaders of most scenes are
+compiled on the PC. `fixed` and `lights` (fixed function drawing) and `sources` (GLSL) use the compiler on the console: vita-shaderc
+in vitaGL2, `libshacccg.suprx` in the original.
 
-The other checks exist only in vitaGL2, 484 are right in all: the scenes `package` (6, [shader packages](../../docs/shader-package.md)) and `lifetime` (10,
+The other checks exist only in vitaGL2, 540 are right in all: `sources2` (errors, refused languages, program binaries), the scenes `package` (6, [shader packages](../../docs/shader-package.md)) and `lifetime` (10,
 nothing is freed or read too early, see [architecture.md](../../docs/architecture.md)) and `direct` (8, `vglDrawProgramDirect`
 between ordinary draws), a framebuffer in the display buffer after a change of the resolution (1), in `compressed` 18 for
 `glCompressedTexSubImage2D`, `multisample` (27, edges, depth and stencil of each sample, `glSampleCoverage`) and `constant` (287,
@@ -16,7 +18,7 @@ between ordinary draws), a framebuffer in the display buffer after a change of t
     python tests/vita/run.py --bench original vitagl2 vitagl2 original original vitagl2
 
 `vitagl2-2x` and `vitagl2-4x` are vitaGL2 with multisampling of the display; all checks are right there too. After
-`build.py vitagl2 HAVE_ACCURATE_MSAA=1` framebuffers have their own number of samples as well (496 checks).
+`build.py vitagl2 HAVE_ACCURATE_MSAA=1` framebuffers have their own number of samples as well (12 more checks).
 
 `run.py` says at its top what it needs. The app has the title id VGL2TESTS and runs under VitaDbg, which restarts the GPU
 if a test hangs it. After an intended change of a picture, look at `build/vita/vitagl2/*.png`, then use `--accept`.
@@ -30,6 +32,10 @@ if a test hangs it. After an intended change of a picture, look at `build/vita/v
 | Wrong results of 127 | 14 | 0 |
 | Pictures | | 12 of 17 equal to the original; `compressed`, `formats`, `half_float`, `sampling` and `uniforms` are right only in vitaGL2 |
 | Stress: wrong pictures, errors, lost memory | none | none |
+
+On 2026-12-30, with vita-shaderc as the only compiler: 15 of 169 are wrong in the original (the new one is `glClipPlane`), none in
+vitaGL2. `lights` and `sources` are equal to the original, `fixed` is except for the clip planes. A program with structures, arrays and loops
+hangs the GPU with the original, so it is only in `sources2`.
 
 What vitaGL2 does differently, and which of it can change the picture of existing ports: [gles2-gaps.md](../../docs/gles2-gaps.md).
 
@@ -68,4 +74,4 @@ Texture uploads are nearly only copying. Their time differed between starts by u
 same library, so compare them only over several starts. Next candidates for faster code: buffer updates (90 microseconds for
 each `glBufferSubData` with draw) and framebuffer changes.
 
-Not covered: fixed function drawing (needs `libshacccg.suprx`), large scenes, long running times.
+Not covered: large scenes, long running times.

@@ -23,7 +23,10 @@
 extern "C" {
 #endif
 
-#include <vitashark.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <psp2/gxm.h>
+#include <psp2/kernel/clib.h>
 
 #ifndef HAVE_GL_HEADERS
 // clang-format off
@@ -1233,10 +1236,8 @@ typedef struct {
 typedef GLboolean (*vglSplashCallback)(const vglSplashDetails *details);
 
 // vgl*
-// Add a new global custom semantic binding for the GLSL translator.
+// Without effect: vita-shaderc connects the varyings of both shaders by name. The same counts for the next function, vglSetSemanticBindingMode and vglUseLowPrecision.
 void vglAddSemanticBinding(const GLchar *const *varying, GLint index, GLenum type);
-
-// Add a new global custom semantic binding hint for the GLSL translator.
 void vglAddSemanticBindingHint(const GLchar *const *varying, GLenum type);
 
 // Alloc memory from vitaGL internal memory pools. Needs to be freed with vglFree.
@@ -1378,10 +1379,10 @@ void vglSetFramebufferStoreLoadMode(GLuint id, GLboolean store, GLboolean load);
 // Setup the parameter buffer size of sceGxm. Must be called before vglInit*. Default value: SCE_GXM_DEFAULT_PARAMETER_BUFFER_SIZE.
 void vglSetParamBufferSize(uint32_t size);
 
-// Change the currently used semantics binding resolution mode for the GLSL translator. Default value: VGL_MODE_POSTPONED.
+// Without effect: shaders are always compiled in glLinkProgram.
 void vglSetSemanticBindingMode(GLenum mode);
 
-// Sets path where to save shader association data for Razor. If an empty string is supplied, shader association data is disabled. Default value: "".
+// Without effect: vita-shaderc writes no data for Razor.
 void vglSetShaderAssociationPath(const char *path);
 
 // Overloads the shader cache path when HAVE_SHADER_CACHE=1 is used. Must be called before vglInit*. Default value: ux0:data/shader_cache.
@@ -1417,8 +1418,8 @@ void vglSetupScratchMemory(GLboolean scratch_for_dynamic, GLboolean scratch_for_
 // Setup the buffer sizes of the sceGxm shader patcher. Must be called before vglInit*. Default values: 1024 * 1024 each.
 void vglSetupShaderPatcher(uint32_t buffer_mem_size, uint32_t vertex_usse_mem_size, uint32_t fragment_usse_mem_size);
 
-// Change optimizations configuration for the runtime shader compiler.
-void vglSetupRuntimeShaderCompiler(shark_opt opt_level, int32_t use_fastmath, int32_t use_fastprecision, int32_t use_fastint);
+// Without effect: vita-shaderc has no such settings.
+void vglSetupRuntimeShaderCompiler(int32_t opt_level, int32_t use_fastmath, int32_t use_fastprecision, int32_t use_fastint);
 
 // Load a precompiled gxp binary to a given shader handle
 void vglShaderGxpBinary(GLsizei count, const GLuint *handles, const void *binary, GLsizei length);
@@ -1435,7 +1436,7 @@ void vglTexImageDepthBuffer(GLenum target);
 // Makes vitaGL use cached memory instead of uncached memory for its internal memory pools. Must be called before vglInit*.
 void vglUseCachedMem(GLboolean use);
 
-// Makes the GLSL translator use low precision variables (eg: float -> half).
+// Without effect.
 void vglUseLowPrecision(GLboolean val);
 
 // Allows to swap between triple and double buffering. Default value: GL_TRUE.

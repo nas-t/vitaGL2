@@ -307,14 +307,15 @@ void vgl_release_display_buffer(void);
 #include "utils/math_utils.h"
 #include "utils/mem_utils.h"
 
+#include "shader_compiler.h"
 #include "texture_callbacks.h"
 
 // Fixed-function pipeline shader cache settings
-#define FFP_SHADER_CACHE_MAGIC 31 // This must be increased whenever ffp shader sources or shader mask/combiner mask changes
+#define FFP_SHADER_CACHE_MAGIC 33 // This must be increased whenever ffp shader sources or shader mask/combiner mask changes
 
 // Custom shaders pipeline shader cache settings
 #ifdef HAVE_SHADER_CACHE
-#define SHADER_CACHE_MAGIC 5
+#define SHADER_CACHE_MAGIC 6
 extern char vgl_shader_cache_path[256];
 #endif
 
@@ -798,7 +799,7 @@ typedef enum {
 
 // Available ffp shading models
 typedef enum {
-	//FLAT, // FIXME: Not easy to implement with ShaccCg constraints
+	//FLAT, // FIXME: Not easy to implement
 	SMOOTH,
 	PHONG
 } shad_mode;
@@ -818,18 +819,6 @@ typedef struct {
 	list_chain *tail;
 } display_list;
 
-// Matrix uniform struct
-typedef struct {
-	const SceGxmProgramParameter *ptr;
-	void *chain;
-} matrix_uniform;
-
-// Type of a shader parameter as OpenGL names it
-typedef struct {
-	GLenum type; // 0 if not known
-	GLint size;
-} param_type;
-
 // Uniform block struct
 typedef struct {
 	char name[128]; // Instance name
@@ -838,44 +827,31 @@ typedef struct {
 	void *chain;
 } block_uniform;
 
-#define MAX_CG_TEXCOORD_ID 10 // Maximum number of bindable TEXCOORD semantic
-#define MAX_CG_COLOR_ID 2 // Maximum number of bindable COLOR semantic
-typedef struct {
-	char texcoord_names[MAX_CG_TEXCOORD_ID][64];
-	char color_names[MAX_CG_COLOR_ID][64];
-	GLboolean texcoord_used[MAX_CG_TEXCOORD_ID];
-	GLboolean color_used[MAX_CG_COLOR_ID];
-} binds_map;
-
-#ifdef HAVE_GLSL_TEXTURE_SIZE
-typedef struct {
-	char name[64];
-} glsl_samplers_info;
-#endif
-
 // Generic shader struct
-typedef struct {
+typedef struct shader {
 	GLenum type;
 	uint16_t slot;
 	GLboolean dirty;
 	GLboolean is_glsl;
-	binds_map semantics;
+	GLboolean is_variant; // Not an object of the application, but what became of a source in glLinkProgram
+	GLboolean has_failed; // The source did not compile in the last glLinkProgram
 #ifdef HAVE_GLSL_TEXTURE_SIZE
-	glsl_samplers_info sized_samplers[SCE_GXM_MAX_TEXTURE_UNITS];
+	glsl_samplers_info sized_samplers[MAX_SIZED_SAMPLERS];
 	uint8_t sized_samplers_num;
 #endif
 	int16_t ref_counter;
 	SceGxmShaderPatcherId id;
 	const SceGxmProgram *prog;
-	uint32_t size;
+	uint32_t size; // Of prog
 	uint32_t unif_buf_size;
-	char *source;
-	matrix_uniform *mat;
+	char *source; // If there is one, it counts instead of prog
 	block_uniform *unif_blk;
-	param_type *types; // One for every parameter of prog if the shader is from a package, else NULL
-#ifdef HAVE_SHARK_LOG
+	param_type *types; // One for every parameter of prog, or NULL if they are not known
 	char *log;
-#endif
+	struct shader *variant; // The last one of this source
+	struct shader *next; // The next variant
+	uint64_t source_hash; // Of a variant: its source together with the one of the other stage
+	uint64_t text_hash; // Of a variant: the translated text
 } shader;
 
 #ifdef HAVE_FFP_SHADER_SUPPORT
@@ -1003,11 +979,6 @@ extern uint32_t ffp_draw_cnt;
 extern uint32_t shaders_draw_cnt;
 #endif
 
-// Logging callback for vitaShaRK
-#if defined(HAVE_SHARK_LOG) || defined(LOG_ERRORS)
-void shark_log_cb(const char *msg, shark_log_level msg_level, int line);
-#endif
-
 // Depending on SDK, these could be or not defined
 #ifndef max
 #define max(a, b) ((a) > (b) ? (a) : (b))
@@ -1064,7 +1035,6 @@ extern uint32_t frame_idx; // Current frame number
 extern GLboolean has_razor_live; // Flag for live metrics support with sceRazor
 #endif
 
-extern GLboolean is_shark_online; // Current vitaShaRK status
 extern uint32_t dirty_frag_unifs;
 extern uint16_t dirty_vert_unifs;
 extern GLboolean dirty_shader_frag_unifs;
@@ -1076,12 +1046,6 @@ extern GLboolean ffp_dirty_vert;
 extern uint16_t ffp_dirty_vert_attr;
 extern uint16_t ffp_vertex_attrib_state;
 extern uint8_t ffp_vertex_num_params;
-
-// Internal runtime shader compiler settings
-extern int32_t compiler_fastmath;
-extern int32_t compiler_fastprecision;
-extern int32_t compiler_fastint;
-extern shark_opt compiler_opts;
 
 // sceGxm viewport setup (NOTE: origin is on center screen)
 extern float x_port;
@@ -1299,7 +1263,6 @@ void init_display_color_surfaces(GLboolean is_swap); // Creates color surfaces f
 void init_display_depth_stencil_surfaces(void); // Creates depth and stencil surfaces for the display
 void start_shader_patcher(void); // Creates a shader patcher instance
 void finish_rendering_to(texture *tex); // Waits until everything that was drawn into a texture is there
-GLboolean start_shader_compiler(void); // Starts a shader compiler instance
 
 /* framebuffers.c */
 uint32_t get_alpha_channel_size(SceGxmColorFormat type); // Get alpha channel size in bits

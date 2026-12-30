@@ -1,7 +1,9 @@
-uniform samplerCUBE skybox;
+precision highp float;
 
-float4 main(
-	float3 texcoords : TEXCOORD0
-) {
-	return texCUBE(skybox, texcoords);
+uniform samplerCube skybox;
+
+varying vec3 texcoords;
+
+void main() {
+	gl_FragColor = textureCube(skybox, texcoords);
 }

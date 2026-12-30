@@ -22,8 +22,12 @@ sys.path.insert(0, str(ROOT / "tools"))
 import build  # noqa: E402
 import vglpack  # noqa: E402
 
-LIBS = """vitaGL stdc++ c SceCommonDialog_stub m SceGxm_stub SceDisplay_stub SceAppMgr_stub mathneon vitashark
-ScePower_stub SceShaccCgExt taihen_stub SceShaccCg_stub SceKernelDmacMgr_stub""".split()
+SYSTEM = "SceCommonDialog_stub SceGxm_stub SceDisplay_stub SceAppMgr_stub ScePower_stub SceKernelDmacMgr_stub".split()
+LIBS = {
+    "vitagl2": ["vitaGL", "vita_shaderc", "stdc++", "m", "mathneon", "c", *SYSTEM],
+    # The old vitaGL has its own compiler for shaders, and vitaGL2 nothing to do with it
+    "original": ["vitaGL", "vitashark", "SceShaccCgExt", "taihen_stub", "SceShaccCg_stub", "stdc++", "m", "mathneon", "c", *SYSTEM],
+}
 
 
 def run(*line):
@@ -55,9 +59,10 @@ def app(name, root, files, flags=()):
     if build.build(flags, out=out / "lib")[1]:
         sys.exit(1)
     bin = Path(build.tool("gcc")).parent
+    shaderc = (build.shaderc_folder() or Path(".")) / "build-vita"
     for padding in (0, 8192):
         run(build.tool("gcc"), "-O2", "-std=gnu11", "-Wall", "-Wl,-q", "-DPADDING=%d" % padding, "-I" + str(root / "source"), HERE / "main.c",
-            "-L" + str(out / "lib"), *("-l" + x for x in LIBS), "-o", out / "test.elf")
+            "-Wl,--gc-sections", "-L" + str(out / "lib"), *([f"-L{shaderc}"] if name == "vitagl2" else []), *("-l" + x for x in LIBS[name]), "-o", out / "test.elf")
         # vita-elf-create crashes if the code ends less than about 4 KB before a multiple of 64 KB
         if not padding and subprocess.run([str(bin / "vita-elf-create"), str(out / "test.elf"), str(out / "test.velf")], env=build.environment(OUT),
                                           capture_output=True).returncode == 0:

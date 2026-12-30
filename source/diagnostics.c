@@ -33,9 +33,17 @@
 static const vglCapability capabilities[] = {
 	// Shaders
 	{"GXP shaders", YES, "vglShaderGxpBinary, or a shader package for glProgramBinary (docs/shader-package.md)"},
-	{"GLSL source", EMULATED, "Translated to Cg and compiled at run time, needs libshacccg.suprx"},
-	{"glShaderBinary", PARTIAL, "Takes only what vglGetShaderBinary returned"},
-	{"fixed function", EMULATED, "Generates Cg shaders at run time, needs libshacccg.suprx"},
+#ifdef NO_RUNTIME_COMPILER
+	{"GLSL source", NO, "Built with NO_RUNTIME_COMPILER=1"},
+#else
+	{"GLSL source", YES, "GLSL ES 1.00 or 4.50, compiled in glLinkProgram by vita-shaderc"},
+#endif
+	{"glShaderBinary", PARTIAL, "Takes what vglGetShaderBinary returned, or a GXP"},
+#ifdef NO_RUNTIME_COMPILER
+	{"fixed function", PARTIAL, "Built with NO_RUNTIME_COMPILER=1: only shaders that are already in ux0:data/shader_cache"},
+#else
+	{"fixed function", EMULATED, "Generates shaders at run time"},
+#endif
 	{"alpha test", EMULATED, "Part of the fixed function shaders, own shaders have to discard"},
 	{"glClipPlane", EMULATED, "Part of the fixed function shaders"},
 	{"uniform blocks", YES, "With shaders that contain them"},
@@ -44,7 +52,7 @@ static const vglCapability capabilities[] = {
 	{"GL_UNSIGNED_INT indices", YES, NULL},
 	{"GL_UNSIGNED_BYTE indices", EMULATED, "Copied to 16 bit indices for every draw"},
 #ifdef HAVE_FIXED_ATTRIBUTES
-	{"GL_FIXED attributes", EMULATED, "Converted by the CPU"},
+	{"GL_FIXED attributes", EMULATED, "Converted by the vertex shader, not for GXPs"},
 #else
 	{"GL_FIXED attributes", NO, "Needs HAVE_FIXED_ATTRIBUTES=1"},
 #endif

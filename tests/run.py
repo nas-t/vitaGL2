@@ -20,7 +20,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "build" / "tests"
-FLAGS = ["LOG_ERRORS=1", "NO_SPLASHSCREEN=1", "HAVE_CUSTOM_HEAP=1", "SINGLE_THREADED_GC=1", "NO_DMAC=1", "NO_CLIB=1"]
+FLAGS = ["LOG_ERRORS=1", "NO_SPLASHSCREEN=1", "HAVE_CUSTOM_HEAP=1", "SINGLE_THREADED_GC=1", "NO_DMAC=1", "NO_CLIB=1", "NO_RUNTIME_COMPILER=1"]
 
 
 def compile_shaders():

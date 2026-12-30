@@ -287,23 +287,6 @@ static void display_queue_callback(const void *callbackData) {
 	}
 }
 
-GLboolean start_shader_compiler(void) {
-	shark_set_allocators(vglMalloc, vglFree);
-	is_shark_online = shark_init(NULL) >= 0;
-
-	// If standard path failed to init we try to init it with ScePiglet path
-	if (!is_shark_online) {
-		is_shark_online = shark_init("ur0:data/external/libshacccg.suprx") >= 0;
-#ifdef LOG_ERRORS
-		if (!is_shark_online) {
-			vgl_log("%s:%d Fatal error: SceShaccCg not found.\n", __FILE__, __LINE__);
-		}
-#endif
-	}
-
-	return is_shark_online;
-}
-
 void init_gxm(void) {
 	if (gxm_initialized) {
 		return;
@@ -325,14 +308,6 @@ void init_gxm(void) {
 
 	sceRazorGpuCaptureEnableSalvage("ux0:data/vitagl_gpucrash.sgx");
 #endif
-
-	// Initializing runtime shader compiler
-	if (start_shader_compiler()) {
-#if defined(HAVE_SHARK_LOG) || defined(LOG_ERRORS)
-		shark_install_log_cb(shark_log_cb);
-		shark_set_warnings_level(SHARK_WARN_HIGH);
-#endif
-	}
 
 	init_garbage_collector();
 
@@ -1076,10 +1051,7 @@ void glFinish(void) {
 void glReleaseShaderCompiler(void) {
 	THREAD_SAFE()
 
-	if (is_shark_online) {
-		shark_end();
-		is_shark_online = GL_FALSE;
-	}
+	stop_shader_compiler();
 }
 
 void glFlush(void) {

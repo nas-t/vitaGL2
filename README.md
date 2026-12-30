@@ -19,7 +19,9 @@ The rest of this file is the description of vitaGL.
 vitaGL is an opensource openGL driver for PSVITA development. It acts as a wrapper between openGL and sceGxm and allows to use a subset of openGL functions with full hardware acceleration by translating the code to sceGxm equivalent.
 
 # Prerequisites
-In order to run an homebrew made with vitaGL, you are going to need libshacccg.suprx extracted and decrypted on your console. You can refer to this guide for more details about its extraction: https://samilops2.gitbook.io/vita-troubleshooting-guide/shader-compiler/extract-libshacccg.suprx<br>
+All shaders are compiled by [vita-shaderc](docs/vita-shaderc.md), which becomes a part of the application. Nothing has to be installed on the console; `libshacccg.suprx` and vitaShaRK are no longer used.
+
+To build an application, link `-lvitaGL -lvita_shaderc -lstdc++`. To build the library, the headers of vita-shaderc must be in the SDK, or `VITA_SHADERC_DIR` must name its folder. `NO_RUNTIME_COMPILER=1` needs none of this.
 
 # Help and Troubleshooting
 
@@ -31,7 +33,6 @@ In order to build vitaGL use the following command: `make install`.
 ### Debug Flags
 | Flag | Description |
 | --- | --- |
-|`HAVE_SHARK_LOG=1`|  Enables logging support in runtime shader compiler.|
 |`LOG_ERRORS=1`| Errors will be logged with sceClibPrintf.|
 |`HAVE_CALL_LOG=1`| Records the last calls and their errors for `vglPrintCalls`, see [docs/diagnostics.md](docs/diagnostics.md). Makes every call slower.|
 |`HAVE_PROFILING=1`| Enables lightweighted profiler for CPU time spent in draw calls.|
@@ -40,8 +41,6 @@ In order to build vitaGL use the following command: `make install`.
 |`HAVE_RAZOR=1`| Enables debugging features through Razor debugger (retail and devkit compatible).|
 |`HAVE_DEVKIT=1`| Enables extra debugging features through Razor debugger available only for devkit users.|
 |`HAVE_CPU_TRACER=1`| Makes the library insert a Razor CPU sync at every buffer swap for better frame timelines in the profiler.|
-|`DEBUG_GLSL_TRANSLATOR=1`| Enables logging of GLSL translator input and output prior shader compilation process.|
-|`DEBUG_GLSL_PREPROCESSOR=1`| Enables logging of GLSL preprocessor input and output prior shader compilation process.|
 |`DEBUG_GC=1`| Enables sanity checks for the internal garbage collector.|
 |`DEBUG_THREAD_SAFENESS=1`| Enables sanity checks for thread safety usage of the library.|
 ### Compatibility Flags
@@ -49,10 +48,9 @@ In order to build vitaGL use the following command: `make install`.
 | --- | --- |
 |`HAVE_GAME_OS=1`| Enables support for [GameOS](https://github.com/shoui520/PSP2-GameOS/tree/main).|
 |`HAVE_CUSTOM_HEAP=1`| Replaces sceClibMspace heap implementation with custom one (Safer and with proper diagnostic).|
-|`HAVE_GLSL_TEXTURE_SIZE=1`| Enables experimental automatic handling of textureSize GLSL calls with the GLSL translator.|
-|`HAVE_GLSL_UBOS=1`| Enables experimental support for nominal uniform buffer objects in GLSL shaders with the GLSL translator.|
+|`HAVE_GLSL_TEXTURE_SIZE=1`| Enables experimental automatic handling of textureSize GLSL calls.|
 |`HAVE_FFP_SHADER_SUPPORT=1`| Enables support for GLSL 1.20 legacy built-in ffp uniform bindings (eg. gl_ModelViewProjectionMatrix). Causes the shader pipeline to be slightly slower.|
-|`SOFTFP_ABI=1`| Compiles the library in soft floating point compatibility mode.|
+|`SOFTFP_ABI=1`| Compiles the library in soft floating point compatibility mode. Needs a vita-shaderc library that was built in the same way, or `NO_RUNTIME_COMPILER=1`.|
 |`STORE_DEPTH_STENCIL=1`| Makes all framebuffers depth/stencil surfaces to be load/stored on memory. Makes the rendering slower but more compliant with OpenGL standards.|
 |`HAVE_HIGH_FFP_TEXUNITS=1`| Enables support for more than 2 texunits for fixed function pipeline at the cost of some performance loss.|
 |`HAVE_DISPLAY_LISTS=1`| Enables support for display lists at the cost of some performance loss.|
@@ -85,6 +83,7 @@ In order to build vitaGL use the following command: `make install`.
 | Flag | Description |
 | --- | --- |
 |`HAVE_TEXTURE_CACHE=1`| Adds file caching for textures not used since a lot of time, acting like a sort of swap implementation to increase effective available memory. (Experimental)|
+|`NO_RUNTIME_COMPILER=1`| Leaves the shader compiler out. Only GXP files, program binaries and [shader packages](docs/shader-package.md) work then, no GLSL sources and no fixed function pipeline. Saves about 3 MB in the application and up to 31 MB of memory.|
 |`NO_DMAC=1`| Disables sceDmacMemcpy usage. In some rare instances, it can improve framerate.|
 |`HAVE_UNFLIPPED_FBOS=1`| Framebuffers objects won't be internally flipped to match OpenGL standards.|
 |`HAVE_WVP_ON_GPU=1`| Moves calculation of the wvp in fixed function pipeline codepath to the GPU. Reduces CPU workload and increases GPU one.|

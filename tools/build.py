@@ -6,7 +6,9 @@
   python tools/build.py --matrix                 every flag alone: does it still compile?
 
 The flags and compiler options are read from the Makefile, which stays the only
-place that defines them. VITASDK names the SDK (with vitaShaRK installed).
+place that defines them. VITASDK names the SDK. The headers of vita-shaderc are taken
+from the folder VITA_SHADERC_DIR, or from the one around the program VITA_SHADERC,
+or from the SDK.
 Result: build/<configuration>/libvitaGL.a and compile.log
 """
 import concurrent.futures as cf
@@ -58,10 +60,25 @@ def tool(name):
 
 
 def sources():
-    out = []
+    out = []  # The last folder exists only in the original vitaGL
     for d in ("source", "source/utils", "source/utils/preprocessor"):
         out += sorted((ROOT / d).glob("*.c")) + sorted((ROOT / d).glob("*.cpp"))
     return out
+
+
+def shaderc_folder():
+    """The folder of vita-shaderc, or None"""
+    if os.environ.get("VITA_SHADERC_DIR"):
+        return Path(os.environ["VITA_SHADERC_DIR"])
+    for folder in Path(os.environ.get("VITA_SHADERC", "")).resolve().parents if os.environ.get("VITA_SHADERC") else ():
+        if (folder / "include/vita_shaderc/compiler.hpp").exists():
+            return folder
+    return None
+
+
+def cpp_options():
+    folder = shaderc_folder()
+    return ["-fexceptions", "-std=gnu++17", "-Wno-write-strings", *([f"-I{folder / 'include'}"] if folder else [])]
 
 
 def environment(tmp):
@@ -89,7 +106,7 @@ def build(chosen, out=None, extra=()):
 
     def one(src):
         obj = out / (str(src.relative_to(ROOT / "source")).replace(os.sep, "_") + ".o")
-        cmd = [gxx, *options, "-fexceptions", "-std=gnu++11", "-Wno-write-strings"] if src.suffix == ".cpp" else [gcc, *options]
+        cmd = [gxx, *options, *cpp_options()] if src.suffix == ".cpp" else [gcc, *options]
         r = subprocess.run([*cmd, "-c", str(src), "-o", str(obj)], capture_output=True, text=True,
                            errors="replace", env=environment(out))
         return src, obj, r.returncode, r.stderr
@@ -143,7 +160,7 @@ def check(src, options, obj):
     """The first error, or an empty text."""
     cpp = src.suffix == ".cpp"
     cmd = [tool("g++" if cpp else "gcc"), *base_options(), *options, "-O0", "-w", '-DVGL_GIT_HASH="matrix"', "-I" + str(ROOT / "source")]
-    r = subprocess.run([*cmd, *(["-fexceptions", "-std=gnu++11"] if cpp else []), "-c", str(src), "-o", str(obj)],
+    r = subprocess.run([*cmd, *(cpp_options() if cpp else []), "-c", str(src), "-o", str(obj)],
                        capture_output=True, text=True, errors="replace", env=environment(obj.parent))
     obj.unlink(missing_ok=True)
     m = re.search(r"^.*error:.*$", r.stderr, re.M)

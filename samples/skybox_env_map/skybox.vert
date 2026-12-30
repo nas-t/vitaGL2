@@ -1,11 +1,10 @@
-uniform float4x4 projectionMatrix;
-uniform float4x4 viewMatrix;
+uniform mat4 projectionMatrix;
+uniform mat4 viewMatrix;
 
-void main (
-	float3 position,
-	float3 out texcoords : TEXCOORD0,
-	float4 out gl_Position : POSITION
-) {
+attribute vec3 position;
+varying vec3 texcoords;
+
+void main() {
 	texcoords = position;
-	gl_Position = mul(mul(float4(position, 1.0f), viewMatrix), projectionMatrix).xyww;
+	gl_Position = (projectionMatrix * viewMatrix * vec4(position, 1.0)).xyww;
 }

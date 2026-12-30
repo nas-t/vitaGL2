@@ -1,22 +1,21 @@
 // Useful for when rendering an indoor environment
 uniform float invertedNormals;
 
-uniform float4x4 modelMatrix;
-uniform float4x4 viewMatrix;
-uniform float4x4 projectionMatrix;
-uniform float3x3 normalMatrix;
+uniform mat4 modelMatrix;
+uniform mat4 viewMatrix;
+uniform mat4 projectionMatrix;
+uniform mat3 normalMatrix;
 
-void main(
-	float3 position,
-	float3 normal,
-	float4 out gl_Position : POSITION,
-	float3 out vNormal : TEXCOORD0
-) {
-    gl_Position = mul(mul(mul(float4(position, 1.0f), modelMatrix), viewMatrix), projectionMatrix);
+attribute vec3 position;
+attribute vec3 normal;
+varying vec3 vNormal;
+
+void main() {
+    gl_Position = projectionMatrix * viewMatrix * modelMatrix * vec4(position, 1.0);
     
-	if (invertedNormals == 1.0f) {
-		vNormal = mul(-normal, normalMatrix);
+	if (invertedNormals == 1.0) {
+		vNormal = normalMatrix * -normal;
 	} else {
-		vNormal = mul(normal, normalMatrix);
+		vNormal = normalMatrix * normal;
 	}
 }

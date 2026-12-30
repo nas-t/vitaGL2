@@ -3,6 +3,7 @@
 
   run.py original|vitagl2 ...   installs and runs these versions, results in build/vita/<version>
   run.py vitagl2-2x vitagl2-4x  the same with multisampling, only the checks count
+  run.py --only NAME,NAME original|vitagl2 ...   only these scenes, no comparison
   run.py --bench original|vitagl2 ...   only the speed; name both several times, single starts differ
   run.py --compare              only compares the last results
   run.py --accept               makes the last pictures of vitaGL2 the expected ones
@@ -22,10 +23,10 @@ HERE = Path(__file__).resolve().parent
 OUT = HERE.parent.parent / "build" / "vita"
 EXPECTED = HERE / "expected"
 APP, FOLDER, SIZE = "VGL2TESTS", "ux0:/data/vgl2test", (480, 272)
-TIME = 150  # seconds without the end of the tests
+TIME = 300  # seconds without the end of the tests
 
 
-def measure(name, bench):
+def measure(name, bench, only=""):
     """Returns True if all tests came to their end."""
     sys.path[:0] = [str(Path(os.environ["VITA_SHADERC_SOURCE"]) / "hardware-tests"), str(Path(os.environ["VITADBG"]) / "tools")]
     import run as vita
@@ -53,16 +54,18 @@ def measure(name, bench):
     vita.write(FOLDER + "/wait", b"")
     if multisample:
         vita.write(FOLDER + "/msaa" + multisample[0], b"")
+    if only:
+        vita.write(FOLDER + "/only", f" {only.replace(',', ' ')} ".encode())
     folder = OUT / name
     folder.mkdir(exist_ok=True)
     if bench:
         vita.write(FOLDER + "/bench", b"")
-    else:
+    elif not only:
         for old in folder.glob("*.raw"):
             old.unlink()
 
     def log():
-        return (vita.read(FOLDER + "/log.txt") or b"").decode()
+        return (vita.read(FOLDER + "/log.txt") or b"").decode("ascii", "backslashreplace")
 
     vita.command("launch " + APP)
     guard, text = None, ""
@@ -162,6 +165,8 @@ def speed(names):
 def main(args):
     if args[:1] == ["--bench"] and args[1:] and not set(args[1:]) - {"original", "vitagl2"}:
         return speed(args[1:])
+    if args[:1] == ["--only"] and args[2:] and not set(args[2:]) - {"original", "vitagl2"}:
+        return 0 if all([measure(name, False, args[1]) for name in args[2:]]) else 1
     if args == ["--accept"]:
         EXPECTED.mkdir(exist_ok=True)
         for f in (OUT / "vitagl2").glob("*.raw"):

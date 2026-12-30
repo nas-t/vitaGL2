@@ -14,10 +14,10 @@ sys.path[:0] = [str(ROOT / "tools"), str(HERE)]
 import build  # noqa: E402
 import shaders  # noqa: E402
 
-LIBS = """vitaGL stdc++ c SceCommonDialog_stub m SceGxm_stub SceDisplay_stub SceAppMgr_stub mathneon vitashark SceCtrl_stub SceTouch_stub
-ScePower_stub SceShaccCgExt taihen_stub SceShaccCg_stub SceKernelDmacMgr_stub""".split()
+LIBS = """vitaGL stdc++ c SceCommonDialog_stub m SceGxm_stub SceDisplay_stub SceAppMgr_stub mathneon SceCtrl_stub SceTouch_stub
+ScePower_stub SceKernelDmacMgr_stub""".split()
 
-_, failed, _ = build.build(["LOG_ERRORS=1"], out=OUT / "lib")
+_, failed, _ = build.build(["LOG_ERRORS=1", "NO_RUNTIME_COMPILER=1"], out=OUT / "lib")
 if failed:
     sys.exit(1)
 shaders.compile_all(OUT / "shaders")

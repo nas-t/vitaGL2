@@ -6,7 +6,7 @@ that belongs to another one.
 | Layer | Files |
 |---|---|
 | OpenGL functions, checks and state | `buffers.c`, `textures.c`, `framebuffers.c`, `misc.c`, `draw.c`, `get_info.c`, `ffp.c` |
-| Shader programs: compile, load, link, uniforms, attributes | `custom_shaders.c`, `shader_package.c`, what drawing knows of a program: `programs.h` |
+| Shader programs: compile, load, link, uniforms, attributes | `custom_shaders.c`, `shader_package.c`, the compiler: `shader_compiler.cpp`, what drawing knows of a program: `programs.h` |
 | Draws with shader programs | `shader_draw.c` |
 | Life cycle of GPU memory, render targets and shaders | `lifetime.c`, `lifetime.h` |
 | Memory pools | `utils/mem_utils.c`, `utils/gpu_utils.c` |

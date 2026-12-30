@@ -488,3 +488,20 @@ void vglSetUniformData(uint8_t *uniformBuffer, const SceGxmParameterType t, cons
 		}
 	}
 }
+
+// The size that a GXP names ends with the last uniform that the shader uses. The unused ones behind it are parameters
+// as well, and their values are written like all others
+uint32_t vglProgramUniformsSize(const SceGxmProgram *program) {
+	uint32_t size = backend_program_default_uniforms_size(program);
+	const int count = backend_program_parameter_count(program);
+	const uint32_t *ptr = vglProgramGetParameterBase(program);
+	for (int i = 0; size && i < count; i++, ptr += 4) {
+		const SceGxmProgramParameter *p = (const SceGxmProgramParameter *)ptr;
+		if (backend_param_category(p) == SCE_GXM_PARAMETER_CATEGORY_UNIFORM && backend_param_container_index(p) == UBOS_NUM) {
+			const uint32_t elements = backend_param_array_size(p);
+			const uint32_t end = (backend_param_resource_index(p) + (elements > 1 ? elements * 4 : backend_param_component_count(p))) * 4;
+			size = end > size ? end : size;
+		}
+	}
+	return size;
+}
