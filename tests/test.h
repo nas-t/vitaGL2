@@ -9,6 +9,7 @@ extern int test_live_blocks; /* memory blocks from malloc that are in use */
 /* What the library last told sceGxm */
 typedef struct {
 	int registered, draws, indices;
+	int wrap; /* indices per copy of the last instanced draw */
 	int scenes_per_frame; /* of the last render target */
 	int depth_store, depth_load; /* of the last scene */
 	int refuse; /* the registration that fails, counted from now */

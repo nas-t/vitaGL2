@@ -834,6 +834,23 @@ static void scene_direct(void) {
 	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 8, 8, 0, GL_RGBA, GL_UNSIGNED_BYTE, data);
 	next_cell(), direct_viewport(), direct(&q, -1, 1, 0, 0, 0, 0, half), expect("texture and uniform", 128, 128, 255, 3);
 	glDeleteTextures(1, &t);
+	// Copies: each brings its color, so the last one wins
+	static const vglVertexField copy_fields[] = {{"color", SCE_GXM_ATTRIBUTE_FORMAT_F32, 4, 0}};
+	ok = vglProgramVertexLayoutInstanced(p.id, fields, 1, sizeof(vertex), copy_fields, 1, 16);
+	next_cell(), direct_viewport();
+	if (ok) {
+		vertex *v = vglAllocFromScratch(4 * sizeof(vertex));
+		uint16_t *n = vglAllocFromScratch(6 * sizeof(uint16_t));
+		float *colors = vglAllocFromScratch(3 * 16);
+		for (int i = 0; i < 4; i++) v[i] = (vertex){i & 1 ? 1 : -1, i & 2 ? 1 : -1, 0, 1, {1, 1, 1, 1}};
+		for (int i = 0; i < 6; i++) n[i] = (uint8_t[]){0, 1, 2, 2, 1, 3}[i];
+		for (int i = 0; i < 12; i++) colors[i] = (float[]){0.5f, 0, 0, 1, 0, 0.5f, 0, 1, 0, 0, 1, 1}[i];
+		glEnable(GL_BLEND);
+		glBlendFunc(GL_ONE, GL_ONE);
+		vglDrawProgramDirectInstanced(p.id, v, n, 6, colors, 3, identity, sizeof(identity), NULL, 0);
+		glDisable(GL_BLEND);
+	}
+	expect("three copies", 128, 128, 255, 3);
 	glDeleteProgram(p.id);
 	glDeleteProgram(q.id);
 	glUseProgram(color.id);

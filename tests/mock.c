@@ -252,6 +252,7 @@ int sceGxmSetVertexStream(SceGxmContext *c, unsigned int i, const void *p) { tes
 int sceGxmSetVertexUniformBuffer(SceGxmContext *c, unsigned int i, const void *p) { test_gxm.vertex_buffer[i] = p; return 0; }
 int sceGxmSetFragmentUniformBuffer(SceGxmContext *c, unsigned int i, const void *p) { test_gxm.fragment_buffer[i] = p; return 0; }
 int sceGxmDraw(SceGxmContext *c, SceGxmPrimitiveType p, SceGxmIndexFormat f, const void *i, unsigned int n) { test_gxm.draws++; test_gxm.indices = n; return 0; }
+int sceGxmDrawInstanced(SceGxmContext *c, SceGxmPrimitiveType p, SceGxmIndexFormat f, const void *i, unsigned int n, unsigned int wrap) { test_gxm.draws++; test_gxm.indices = n; test_gxm.wrap = wrap; return 0; }
 
 /* The parameter table of a GXP file */
 typedef struct { int32_t name; uint16_t category : 4, type : 4, components : 4, container : 4; uint8_t semantic, semantic_index; uint32_t elements; int32_t resource; } parameter;

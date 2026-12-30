@@ -6,9 +6,9 @@ pictures of both versions, and those of vitaGL2 with the ones in `expected`. The
 compiled on the PC. `fixed` and `lights` (fixed function drawing) and `sources` (GLSL) use the compiler on the console: vita-shaderc
 in vitaGL2, `libshacccg.suprx` in the original.
 
-The other checks exist only in vitaGL2, 542 are right in all: `sources2` (errors, refused languages, program binaries), the scenes `package` (6, [shader packages](../../docs/shader-package.md)) and `lifetime` (10,
-nothing is freed or read too early, see [architecture.md](../../docs/architecture.md)) and `direct` (8, `vglDrawProgramDirect`
-between ordinary draws), `depths` (2, which scenes of a framebuffer keep the depths), a framebuffer in the display buffer after a change of the resolution (1), in `compressed` 18 for
+The other checks exist only in vitaGL2, 543 are right in all: `sources2` (errors, refused languages, program binaries), the scenes `package` (6, [shader packages](../../docs/shader-package.md)) and `lifetime` (10,
+nothing is freed or read too early, see [architecture.md](../../docs/architecture.md)) and `direct` (9, `vglDrawProgramDirect`
+between ordinary draws, and copies), `depths` (2, which scenes of a framebuffer keep the depths), a framebuffer in the display buffer after a change of the resolution (1), in `compressed` 18 for
 `glCompressedTexSubImage2D`, `multisample` (27, edges, depth and stencil of each sample, `glSampleCoverage`) and `constant` (287,
 `glBlendColor` with random factors, equations and masks against the formulas of OpenGL, and a stress test with 4000 colors).
 

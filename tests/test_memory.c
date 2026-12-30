@@ -464,6 +464,15 @@ static void direct_drawing(void) {
 	EQUAL(((const float *)test_gxm.vertex_uniforms)[3], 3);
 	vglDrawProgramDirect(p, v, i, 2, uniforms[0], sizeof(uniforms[0]), uniforms[1], sizeof(uniforms[1]));
 	EQUAL(test_gxm.draws, draws + 1);
+	/* copies, with a stream of their own */
+	EQUAL(vglProgramVertexLayoutInstanced(p, fields, 1, 24, fields + 1, 1, 8), GL_TRUE);
+	vglDrawProgramDirectInstanced(p, v, i, 7, v + 12, 5, uniforms[0], sizeof(uniforms[0]), uniforms[1], sizeof(uniforms[1]));
+	EQUAL(test_gxm.draws, draws + 2);
+	EQUAL(test_gxm.indices, 30);
+	EQUAL(test_gxm.wrap, 6);
+	CHECK(test_gxm.vertex_stream[0] == v && test_gxm.vertex_stream[1] == v + 12);
+	vglDrawProgramDirectInstanced(p, v, i, 6, v + 12, 0, uniforms[0], sizeof(uniforms[0]), uniforms[1], sizeof(uniforms[1]));
+	EQUAL(test_gxm.draws, draws + 2);
 	/* an ordinary draw brings its own data again */
 	glUseProgram(p);
 	glUniform1f(glGetUniformLocation(p, "uScale"), 7);

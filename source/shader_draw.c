@@ -1348,29 +1348,45 @@ void _vglDrawObjects_CustomShadersIMPL() {
 }
 #endif
 
-GLboolean vglProgramVertexLayout(GLuint prog, const vglVertexField *fields, int count, GLsizei stride) {
-	program *p = &vgl_progs[prog - 1];
-	SceGxmVertexAttribute attributes[VERTEX_ATTRIBS_NUM];
-	SceGxmVertexStream stream = {(unsigned short)stride, SCE_GXM_INDEX_SOURCE_INDEX_16BIT};
-	int n = 0;
+static int layout_attributes(program *p, SceGxmVertexAttribute *attributes, int n, int stream, const vglVertexField *fields, int count) {
 	for (int i = 0; i < count; i++) {
 		const SceGxmProgramParameter *param = backend_program_find_parameter_by_name(p->vshader->prog, fields[i].name);
 		if (!param) {
 			continue; // The compiler has removed it
 		}
 		if (n == VERTEX_ATTRIBS_NUM) {
-			return GL_FALSE;
+			return -1;
 		}
-		attributes[n].streamIndex = 0;
+		attributes[n].streamIndex = stream;
 		attributes[n].offset = fields[i].offset;
 		attributes[n].format = fields[i].format;
 		attributes[n].componentCount = fields[i].components;
 		attributes[n].regIndex = backend_param_resource_index(param);
 		n++;
 	}
+	return n;
+}
+
+GLboolean vglProgramVertexLayoutInstanced(GLuint prog, const vglVertexField *fields, int count, GLsizei stride, const vglVertexField *instance_fields, int instance_fields_count, GLsizei instance_stride) {
+	program *p = &vgl_progs[prog - 1];
+	SceGxmVertexAttribute attributes[VERTEX_ATTRIBS_NUM];
+	SceGxmVertexStream streams[2] = {
+		{(unsigned short)stride, SCE_GXM_INDEX_SOURCE_INDEX_16BIT},
+		{(unsigned short)instance_stride, SCE_GXM_INDEX_SOURCE_INSTANCE_16BIT}};
+	int n = layout_attributes(p, attributes, 0, 0, fields, count);
+	if (n >= 0 && instance_fields_count) {
+		n = layout_attributes(p, attributes, n, 1, instance_fields, instance_fields_count);
+	}
+	if (n < 0) {
+		return GL_FALSE;
+	}
 	p->vprog = NULL;
-	patch_vertex_program(p->vshader->id, attributes, n, &stream, 1, &p->vprog);
+	patch_vertex_program(p->vshader->id, attributes, n, streams, instance_fields_count ? 2 : 1, &p->vprog);
 	return p->vprog != NULL;
+}
+
+GLboolean vglProgramVertexLayout(GLuint prog, const vglVertexField *fields, int count, GLsizei stride) {
+	return vglProgramVertexLayoutInstanced(prog, fields, count, stride, NULL, 0, 0);
 }
 
 static float direct_viewport[6];
@@ -1386,10 +1402,11 @@ void vglDirectViewport(float x_center, float x_half, float y_center, float y_hal
 	direct_viewport[5] = z_half;
 }
 
-void vglDrawProgramDirect(GLuint prog, const void *vertices, const uint16_t *indices, GLsizei count, const void *vert_uniforms, GLsizei vert_size, const void *frag_uniforms, GLsizei frag_size) {
+void vglDrawProgramDirectInstanced(GLuint prog, const void *vertices, const uint16_t *indices, GLsizei count, const void *instances, GLsizei instance_count, const void *vert_uniforms, GLsizei vert_size, const void *frag_uniforms, GLsizei frag_size) {
 	THREAD_SAFE()
 
-	if (count < 3 || no_polygons_mode) {
+	count -= count % 3;
+	if (count <= 0 || instance_count <= 0 || no_polygons_mode) {
 		return;
 	}
 	scene_reset();
@@ -1424,6 +1441,15 @@ void vglDrawProgramDirect(GLuint prog, const void *vertices, const uint16_t *ind
 
 	backend_set_viewport(direct_viewport[0], direct_viewport[1], direct_viewport[2], direct_viewport[3], direct_viewport[4], direct_viewport[5]);
 	backend_set_vertex_stream(0, vertices);
-	backend_draw(SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16, indices, count - count % 3);
+	if (instances) {
+		backend_set_vertex_stream(1, instances);
+		backend_draw_instanced(SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16, indices, count * instance_count, count);
+	} else {
+		backend_draw(SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16, indices, count);
+	}
 	backend_set_viewport(x_port, x_scale, y_port, y_scale, z_port, z_scale); // The one of glViewport
+}
+
+void vglDrawProgramDirect(GLuint prog, const void *vertices, const uint16_t *indices, GLsizei count, const void *vert_uniforms, GLsizei vert_size, const void *frag_uniforms, GLsizei frag_size) {
+	vglDrawProgramDirectInstanced(prog, vertices, indices, count, NULL, 1, vert_uniforms, vert_size, frag_uniforms, frag_size);
 }

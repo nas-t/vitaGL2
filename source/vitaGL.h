@@ -1263,6 +1263,11 @@ GLboolean vglProgramVertexLayout(GLuint prog, const vglVertexField *fields, int 
 // so on come from the state of OpenGL.
 void vglDrawProgramDirect(GLuint prog, const void *vertices, const uint16_t *indices, GLsizei count, const void *vert_uniforms, GLsizei vert_size, const void *frag_uniforms, GLsizei frag_size);
 
+// The same with a second vertex stream that holds one element per copy: the triangles are drawn instance_count times.
+// A program with this layout needs vglDrawProgramDirectInstanced, one with the layout above needs vglDrawProgramDirect
+GLboolean vglProgramVertexLayoutInstanced(GLuint prog, const vglVertexField *fields, int count, GLsizei stride, const vglVertexField *instance_fields, int instance_fields_count, GLsizei instance_stride);
+void vglDrawProgramDirectInstanced(GLuint prog, const void *vertices, const uint16_t *indices, GLsizei count, const void *instances, GLsizei instance_count, const void *vert_uniforms, GLsizei vert_size, const void *frag_uniforms, GLsizei frag_size);
+
 // Viewport of vglDrawProgramDirect in pixels, y from the top (a negative y_half is upright), depth 0 to 1
 void vglDirectViewport(float x_center, float x_half, float y_center, float y_half, float z_center, float z_half);
 
