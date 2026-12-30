@@ -41,7 +41,7 @@ def shaders(out):
     out.mkdir(parents=True, exist_ok=True)
     for f in sorted((HERE / "shaders").iterdir()):
         other = f.with_suffix(".frag" if f.suffix == ".vert" else ".vert")
-        run(compiler, "--es100", "--pair", other, f, "-o", out / (f.name + ".gxp"))
+        run(compiler, "--es100", *(["--no-half"] if f.stem == "depth" else []), "--pair", other, f, "-o", out / (f.name + ".gxp"))
     good, broken = out / "names.vglp", out / "broken.vglp"
     vglpack.make(HERE / "packages/names.vert", HERE / "packages/names.frag", good)
     data = bytearray(good.read_bytes())

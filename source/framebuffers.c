@@ -1127,12 +1127,18 @@ void vglTexImageDepthBuffer(GLenum target) {
 
 	switch (target) {
 	case GL_TEXTURE_2D: {
-		if (active_read_fb) {
-			SceGxmDepthStencilSurface *surf = &active_read_fb->depthbuffer;
-			backend_texture_init_linear(&tex->gxm_tex, surf->depthData, SCE_GXM_TEXTURE_FORMAT_DF32M, active_read_fb->width, active_read_fb->height, 0);
-		} else {
-			backend_texture_init_linear(&tex->gxm_tex, gxm_depth_stencil_surface.depthData, SCE_GXM_TEXTURE_FORMAT_DF32M, DISPLAY_WIDTH, DISPLAY_HEIGHT, 0);
+		const SceGxmDepthStencilSurface *surf = active_read_fb ? &active_read_fb->depthbuffer : &gxm_depth_stencil_surface;
+		const SceGxmMultisampleMode samples = active_read_fb ? VGL_FRAMEBUFFER_MSAA(active_read_fb) : msaa_mode;
+		int width = active_read_fb ? active_read_fb->width : DISPLAY_WIDTH;
+		int height = active_read_fb ? active_read_fb->height : DISPLAY_HEIGHT;
+		// Every sample has a depth of its own: two lines for each line of pixels, with four samples also two columns
+		if (samples != SCE_GXM_MULTISAMPLE_NONE) {
+			height *= 2;
 		}
+		if (samples == SCE_GXM_MULTISAMPLE_4X) {
+			width *= 2;
+		}
+		backend_texture_init_linear(&tex->gxm_tex, surf->depthData, SCE_GXM_TEXTURE_FORMAT_DF32M, width, height, 0);
 		tex->status = TEX_VALID;
 	} break;
 	default:

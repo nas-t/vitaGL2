@@ -30,7 +30,7 @@ __attribute__((used)) static const char padding[PADDING + 1] = "";  // See build
 typedef struct { float x, y, z, w; float c[4]; } vertex;
 typedef struct { GLuint id; GLint mvp, image, tint; } prog;
 
-static prog color, tex, cube, uniforms, heavy, discarding;
+static prog color, tex, depths, cube, uniforms, heavy, discarding;
 static const float identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
 int _newlib_heap_size_user = 160 * 1024 * 1024; // The compiler for shaders needs up to 31 MB
 static uint8_t pixels[WIDTH * HEIGHT * 4];
@@ -1158,6 +1158,31 @@ static void scene_multisample(void) {
 		glDeleteFramebuffers(1, &f);
 		glDeleteTextures(1, &image);
 	}
+	// Depths as a texture: the left half, the lower right quarter, and what was cleared
+	for (int i = 0; i < (own ? 3 : 1); i++) {
+		GLuint image, depth, f = target(&image, 64, GL_UNSIGNED_BYTE);
+		if (own) glFramebufferTexture2DMultisample(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, image, 0, i * 2);
+		vglSetFramebufferStoreLoadMode(f, GL_TRUE, GL_TRUE);
+		glViewport(0, 0, 64, 64);
+		glEnable(GL_DEPTH_TEST);
+		glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+		glUseProgram(color.id);
+		rect(-1, -1, 0, 1, -0.5f, 1, 1, 1, 1);
+		rect(0, -1, 1, 0, 0, 1, 1, 1, 1);
+		glDisable(GL_DEPTH_TEST);
+		depth = texture(GL_NEAREST, GL_CLAMP_TO_EDGE);
+		vglTexImageDepthBuffer(GL_TEXTURE_2D);
+		glBindFramebuffer(GL_FRAMEBUFFER, 0);
+		glUseProgram(depths.id);
+		glUniform4f(depths.tint, 1, 1, 1, 1);
+		next_cell(), textured(0.02f, 0.02f, 0.48f, 0.98f), expect("depths, left", 64, 0, 0, 2);
+		next_cell(), textured(0.52f, 0.02f, 0.98f, 0.48f), expect("depths, lower right", 128, 0, 0, 2);
+		next_cell(), textured(0.52f, 0.52f, 0.98f, 0.98f), expect("depths, upper right", 255, 0, 0, 2);
+		glUseProgram(color.id);
+		glDeleteFramebuffers(1, &f);
+		glDeleteTextures(1, &image);
+		glDeleteTextures(1, &depth);
+	}
 	// glSampleCoverage
 	glEnable(GL_SAMPLE_COVERAGE);
 	covered("coverage 0", 0, 0, 0);
@@ -2182,6 +2207,7 @@ int main(void) {
 	vglWaitVblankStart(GL_FALSE);
 	color = program("color");
 	tex = program("tex");
+	depths = program("depth");
 	cube = program("cube");
 	uniforms = program("uniforms");
 	heavy = program("heavy");

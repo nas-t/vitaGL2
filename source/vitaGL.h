@@ -1481,7 +1481,9 @@ void vglSwapBuffers(GLboolean has_commondialog);
 // Enqueue a request for display resolution change that will happen at next vglSwapBuffers call.
 GLboolean vglSwapResolution(int width, int height);
 
-// Loads the depth buffer of the currently bound renderbuffer into the currently bound GL texture.
+// Makes the depth buffer of the framebuffer that is read from the image of the currently bound GL texture, without copying it.
+// With multisampling the texture has one texel for each sample: twice as many lines, with four samples also twice as many columns.
+// The shader has to read it with 32 bits: `highp sampler2D`, and the option --no-half of vita-shaderc.
 void vglTexImageDepthBuffer(GLenum target);
 
 // Makes vitaGL use cached memory instead of uncached memory for its internal memory pools. Must be called before vglInit*.
