@@ -196,3 +196,28 @@ sdl12_gl Apps:<br>
 [ZeldaNSQ](https://www.rinnegatamante.eu/vitadb/#/info/350) - Port of Zelda: Navi's Quest<br>
 [ZeldaOLB](https://www.rinnegatamante.eu/vitadb/#/info/265) - Port of Zelda: Oni Link Begins<br>
 [ZeldaROTH](https://www.rinnegatamante.eu/vitadb/#/info/109) - Port of Zelda: Return of the Hylian<br>
+
+# Credits
+
+- [Rinnegatamante](https://github.com/Rinnegatamante) for [vitaGL](https://github.com/Rinnegatamante/vitaGL). vitaGL2 is a continuation of this work, and most of the code is still theirs.
+- Everyone who contributed to vitaGL, above all Edgar Lugo, TheOfficialFloW (Andy Nguyen) and Bythos, and also Volodymyr Atamanenko, Matthieu Milan, cuevavirus, ZenoArrows, fgsfds, scribam and [many others](https://github.com/Rinnegatamante/vitaGL/graphs/contributors).
+- The Khronos Group and the authors of [glslang](https://github.com/KhronosGroup/glslang), [SPIRV-Tools](https://github.com/KhronosGroup/SPIRV-Tools) and [SPIRV-Headers](https://github.com/KhronosGroup/SPIRV-Headers), on which [vita-shaderc](https://github.com/nas-t/vita-shaderc) is built.
+- The [VitaSDK](https://vitasdk.org) team for the toolchain and the headers.
+
+Code from other projects in the library:
+
+- Harm Hanemaaijer: ETC2 and EAC decoder
+- Google: ETC1 code (Apache 2.0)
+- cocos2d-x.org and Chukong Technologies: ATITC decoder (MIT)
+- Fabian Giesen and Sean Barrett: stb_dxt (public domain); the texture swizzler also uses Fabian Giesen's Morton code functions
+- Yann Collet: xxHash (BSD 2-Clause)
+- The Linux kernel: 6x10 font
+
+Samples:
+
+- Evan Wallace: WebGL Water (MIT), with a tile texture by Patrick Hoesly (CC BY 2.0)
+- Brian Paul: glesgear
+- Joey de Vries: LearnOpenGL, the base of several samples
+- Sean Barrett: stb_image (MIT or public domain)
+
+vitaGL2 is under the LGPL 3.0 or later, like vitaGL, see `COPYING.LESSER`. The parts named above keep their own licences.
