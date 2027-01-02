@@ -396,7 +396,7 @@ void _glMultiDrawArrays_CustomShadersIMPL(SceGxmPrimitiveType gxm_p, uint16_t *i
 #ifdef HAVE_PROFILING
 	uint32_t draw_start = sceKernelGetProcessTimeLow();
 #endif
-	program *p = &vgl_progs[cur_program - 1];
+	program *p = vgl_progs[cur_program - 1];
 
 	// Check if a blend info rebuild is required and upload fragment program
 	setup_frag_program();
@@ -677,7 +677,7 @@ GLboolean _glDrawArrays_CustomShadersIMPL(GLint first, GLsizei count, GLboolean 
 #ifdef HAVE_PROFILING
 	uint32_t draw_start = sceKernelGetProcessTimeLow();
 #endif
-	program *p = &vgl_progs[cur_program - 1];
+	program *p = vgl_progs[cur_program - 1];
 
 	// Check if a blend info rebuild is required and upload fragment program
 	setup_frag_program();
@@ -960,7 +960,7 @@ GLboolean _glDrawElements_CustomShadersIMPL(uint16_t *idx_buf, GLsizei count, ui
 #ifdef HAVE_PROFILING
 	uint32_t draw_start = sceKernelGetProcessTimeLow();
 #endif
-	program *p = &vgl_progs[cur_program - 1];
+	program *p = vgl_progs[cur_program - 1];
 
 	// Check if a blend info rebuild is required and upload fragment program
 	setup_frag_program();
@@ -1311,7 +1311,7 @@ void _vglDrawObjects_CustomShadersIMPL() {
 #ifdef HAVE_PROFILING
 	uint32_t draw_start = sceKernelGetProcessTimeLow();
 #endif
-	program *p = &vgl_progs[cur_program - 1];
+	program *p = vgl_progs[cur_program - 1];
 
 	// Check if a blend info rebuild is required
 	setup_frag_program();
@@ -1368,7 +1368,7 @@ static int layout_attributes(program *p, SceGxmVertexAttribute *attributes, int 
 }
 
 GLboolean vglProgramVertexLayoutInstanced(GLuint prog, const vglVertexField *fields, int count, GLsizei stride, const vglVertexField *instance_fields, int instance_fields_count, GLsizei instance_stride) {
-	program *p = &vgl_progs[prog - 1];
+	program *p = vgl_progs[prog - 1];
 	SceGxmVertexAttribute attributes[VERTEX_ATTRIBS_NUM];
 	SceGxmVertexStream streams[2] = {
 		{(unsigned short)stride, SCE_GXM_INDEX_SOURCE_INDEX_16BIT},
@@ -1410,7 +1410,7 @@ void vglDrawProgramDirectInstanced(GLuint prog, const void *vertices, const uint
 		return;
 	}
 	scene_reset();
-	program *p = &vgl_progs[prog - 1];
+	program *p = vgl_progs[prog - 1];
 	setup_frag_program();
 	backend_set_vertex_program(p->vprog);
 

@@ -257,6 +257,30 @@ static int linked(GLuint p) {
 	return x;
 }
 
+/* names have no fixed number, and programs stay usable while the tables get longer */
+static void many_programs(void) {
+	start();
+	static GLuint p[1000], s[3000];
+	GLuint first = link(LOAD_VERTEX(basic_vert), LOAD_FRAGMENT(basic_frag));
+	GLint location = glGetUniformLocation(first, "uMvp");
+	for (int i = 0; i < 1000; i++) p[i] = glCreateProgram();
+	for (int i = 0; i < 3000; i++) s[i] = glCreateShader(GL_VERTEX_SHADER);
+	ERROR(GL_NO_ERROR);
+	CHECK(p[999] && p[999] != p[998] && glIsProgram(p[0]) && glIsProgram(p[999]));
+	CHECK(s[2999] && s[2999] != s[2998] && glIsShader(s[0]) && glIsShader(s[2999]));
+	EQUAL(linked(first), GL_TRUE);
+	EQUAL(glGetUniformLocation(first, "uMvp"), location);
+	EQUAL(glIsProgram(1000000), GL_FALSE);
+	EQUAL(glIsShader(1000000), GL_FALSE);
+	/* a free name gets used again */
+	glDeleteProgram(p[500]);
+	glDeleteShader(s[500]);
+	EQUAL(glIsProgram(p[500]), GL_FALSE);
+	EQUAL(glCreateProgram(), p[500]);
+	EQUAL(glCreateShader(GL_VERTEX_SHADER), s[500]);
+	ERROR(GL_NO_ERROR);
+}
+
 static void package(void) {
 	start();
 	int blocks = test_live_blocks, programs = test_gxm.registered;
@@ -746,6 +770,6 @@ static void constant_blend(void) {
 const test_case test_cases[] = {
 	T(init), T(link_basic), T(uniforms_reach_gxm), T(uniform_arrays), T(uniform_block), T(first_error_stays),
 	T(link_without_shaders), T(info_log_is_terminated), T(link_again), T(source_can_be_replaced),
-	T(delete_program_frees_all), T(bad_names), T(program_binary), T(package), T(bad_packages), T(detach), T(link_with_other_shader),
+	T(delete_program_frees_all), T(bad_names), T(program_binary), T(many_programs), T(package), T(bad_packages), T(detach), T(link_with_other_shader),
 	T(read_uniforms), T(buffer_names), T(texture_parameters), T(renderbuffer_parameters), T(precision),
 	T(es100_shaders), T(half_float_texture), T(own_mipmap_levels), T(unpack_alignment), T(sample_coverage), T(constant_blend), {0}};

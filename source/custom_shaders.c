@@ -84,9 +84,11 @@ typedef union {
 GLuint cur_program = 0; // Current in use custom program (0 = No custom program)
 
 // Internal shaders and array
-static shader *shaders[MAX_CUSTOM_SHADERS];
+static shader **shaders; // By name - 1, NULL for free names. Gets longer when all are in use
+static GLuint shaders_num;
 static shader *variants = NULL; // What glLinkProgram has compiled
-program vgl_progs[MAX_CUSTOM_PROGRAMS];
+program **vgl_progs; // By name - 1, also free ones, which are PROG_INVALID. Gets longer when all are in use
+static GLuint vgl_progs_num;
 
 #if defined(HAVE_VERTEX_LAYOUT_CACHE) && !defined(STRICT_DRAW_COMPLIANCE) && !defined(DRAW_SPEEDHACK)
 static uint32_t vertex_program_layout_current_ver = 0;
@@ -96,7 +98,7 @@ static uint32_t vertex_program_layout_current_ver = 0;
 static inline __attribute__((always_inline)) uniform *get_uniform_from_ptr(GLint ptr, uint32_t *offset) {
 	uniform_location u;
 	u.raw = ptr;
-	uniform *ret = u.is_vertex ? &vgl_progs[u.program_idx].vert_uniforms[u.uniform_idx] : &vgl_progs[u.program_idx].frag_uniforms[u.uniform_idx];
+	uniform *ret = u.is_vertex ? &vgl_progs[u.program_idx]->vert_uniforms[u.uniform_idx] : &vgl_progs[u.program_idx]->frag_uniforms[u.uniform_idx];
 	*offset = u.offset;
 	return ret;
 }
@@ -105,11 +107,11 @@ static inline __attribute__((always_inline)) uniform *get_uniform_from_ptr(GLint
 #endif
 
 static inline __attribute__((always_inline)) shader *find_shader(GLuint handle) {
-	return handle > 0 && handle <= MAX_CUSTOM_SHADERS ? shaders[handle - 1] : NULL;
+	return handle > 0 && handle <= shaders_num ? shaders[handle - 1] : NULL;
 }
 
 static inline __attribute__((always_inline)) program *find_program(GLuint handle) {
-	return handle > 0 && handle <= MAX_CUSTOM_PROGRAMS && vgl_progs[handle - 1].status != PROG_INVALID ? &vgl_progs[handle - 1] : NULL;
+	return handle > 0 && handle <= vgl_progs_num && vgl_progs[handle - 1]->status != PROG_INVALID ? vgl_progs[handle - 1] : NULL;
 }
 
 // Looks up an object and leaves the function with GL_INVALID_VALUE if there is none
@@ -126,7 +128,7 @@ static inline __attribute__((always_inline)) program *find_program(GLuint handle
 	}
 #else
 #define GRAB_SHADER(s, handle) shader *s = shaders[handle - 1];
-#define GRAB_PROGRAM(p, handle) program *p = &vgl_progs[handle - 1];
+#define GRAB_PROGRAM(p, handle) program *p = vgl_progs[handle - 1];
 #endif
 
 void forget_uniform_buffer(uint32_t buffer) {
@@ -179,7 +181,7 @@ void release_shader(shader *s) {
 			v = &(*v)->next;
 		}
 		*v = s->next;
-		for (int i = 0; i < MAX_CUSTOM_SHADERS; i++) {
+		for (GLuint i = 0; i < shaders_num; i++) {
 			if (shaders[i] && shaders[i]->variant == s) {
 				shaders[i]->variant = NULL;
 			}
@@ -680,16 +682,62 @@ static GLboolean get_linkable_shaders(program *p, shader *const attached[2], sha
 	return ok;
 }
 
+// Makes a table of pointers longer. GL_FALSE if there is no memory, the table then stays as it is
+static GLboolean grow_table(void ***table, GLuint num, GLuint new_num) {
+	void **bigger = (void **)vglCalloc(new_num, sizeof(void *));
+	if (!bigger) {
+		return GL_FALSE;
+	}
+	if (num) {
+		vgl_fast_memcpy(bigger, *table, num * sizeof(void *));
+		vgl_free(*table);
+	}
+	*table = bigger;
+	return GL_TRUE;
+}
+
+// The slot of a shader has 16 bits
+static GLboolean grow_shaders(void) {
+	if (shaders_num + SHADERS_STEP > 1 << 16 || !grow_table((void ***)&shaders, shaders_num, shaders_num + SHADERS_STEP)) {
+		return GL_FALSE;
+	}
+	shaders_num += SHADERS_STEP;
+	return GL_TRUE;
+}
+
+// More programs. Those there are stay where they are, since the draw functions keep their addresses
+static GLboolean grow_programs(void) {
+#ifdef STRICT_UNIFORMS_COMPLIANCE
+	// A uniform location has no room for more
+	if (vgl_progs_num + PROGRAMS_STEP > 1 << 10) {
+		return GL_FALSE;
+	}
+#endif
+	program *block = (program *)vglCalloc(PROGRAMS_STEP, sizeof(program));
+	if (!block) {
+		return GL_FALSE;
+	}
+	if (!grow_table((void ***)&vgl_progs, vgl_progs_num, vgl_progs_num + PROGRAMS_STEP)) {
+		vgl_free(block);
+		return GL_FALSE;
+	}
+	for (int i = 0; i < PROGRAMS_STEP; i++) {
+		vgl_progs[vgl_progs_num++] = &block[i];
+	}
+	return GL_TRUE;
+}
+
 void reset_custom_shaders(void) {
 	reset_shader_draw();
 
-	// Init custom shaders
-	vgl_memset(shaders, 0, sizeof(uint32_t) * MAX_CUSTOM_SHADERS);
+	// The memory of an earlier run of the library is gone
+	shaders = NULL;
+	vgl_progs = NULL;
+	shaders_num = vgl_progs_num = 0;
 
-	// Init custom programs
-	for (int i = 0; i < MAX_CUSTOM_PROGRAMS; i++) {
-		vgl_progs[i].status = PROG_INVALID;
-	}
+	// Most applications never need more than this
+	grow_shaders();
+	grow_programs();
 }
 
 static inline __attribute__((always_inline)) float *get_uniform_alias_data_ptr(uniform *src, uint32_t cnt, const char *name) {
@@ -748,21 +796,14 @@ GLuint glCreateShader(GLenum shaderType) {
 #endif
 
 	// Looking for a free shader slot
-	GLuint res = MAX_CUSTOM_SHADERS;
-	for (GLuint i = 0; i < MAX_CUSTOM_SHADERS; i++) {
-		if (!shaders[i]) {
-			res = i;
-			break;
-		}
+	GLuint res = 0;
+	while (res < shaders_num && shaders[res]) {
+		res++;
 	}
-
-#ifndef SKIP_ERROR_HANDLING
-	// All shader slots are busy, exiting call
-	if (res == MAX_CUSTOM_SHADERS) {
-		vgl_log("%s:%d %s: Out of shaders handles. Consider increasing MAX_CUSTOM_SHADERS...\n", __FILE__, __LINE__, __func__);
-		return 0;
+	if (res == shaders_num && !grow_shaders()) {
+		vgl_log("%s:%d %s: No room for more than %d shaders.\n", __FILE__, __LINE__, __func__, shaders_num);
+		SET_GL_ERROR_WITH_RET(GL_OUT_OF_MEMORY, 0)
 	}
-#endif
 
 	shaders[res] = vglCalloc(1, sizeof(shader));
 	shader *s = shaders[res];
@@ -1034,62 +1075,33 @@ void glGetAttachedShaders(GLuint prog, GLsizei maxCount, GLsizei *count, GLuint 
 
 GLuint glCreateProgram(void) {
 	// Looking for a free program slot
-	GLuint i, j, res = 0xFFFFFFFF;
-	for (i = 1; i <= MAX_CUSTOM_PROGRAMS; i++) {
-		// Program slot found, reserving and initializing it
-		if (!(vgl_progs[i - 1].status)) {
-			res = i--;
-			vgl_progs[i].status = PROG_UNLINKED;
+	GLuint res = 0;
+	while (res < vgl_progs_num && vgl_progs[res]->status != PROG_INVALID) {
+		res++;
+	}
+	if (res == vgl_progs_num && !grow_programs()) {
+		vgl_log("%s:%d %s: No room for more than %d programs.\n", __FILE__, __LINE__, __func__, vgl_progs_num);
+		SET_GL_ERROR_WITH_RET(GL_OUT_OF_MEMORY, 0)
+	}
+
+	// Reserving and initializing it
+	program *p = vgl_progs[res];
+	vgl_memset(p, 0, sizeof(program));
+	p->status = PROG_UNLINKED;
 #if defined(HAVE_VERTEX_LAYOUT_CACHE) && !defined(STRICT_DRAW_COMPLIANCE) && !defined(DRAW_SPEEDHACK)
-			vgl_progs[i].vertex_layout_version = ++vertex_program_layout_current_ver;
+	p->vertex_layout_version = ++vertex_program_layout_current_ver;
 #endif
-			vgl_progs[i].attr_num = 0;
 #ifdef ENABLE_LEGACY_PIPELINE
-			vgl_progs[i].attr_mode = VGL_ATTRIB_REGULAR;
+	p->attr_mode = VGL_ATTRIB_REGULAR;
 #endif
-			vgl_progs[i].attr_idx = 0;
-			vgl_progs[i].max_frag_texunit_idx = 0;
-			vgl_progs[i].max_vert_texunit_idx = 0;
-#ifdef HAVE_FFP_SHADER_SUPPORT
-			for (int j = 0; j < FFP_BINDS_NUM; j++) {
-				vgl_progs[i].ffp_binds[j] = NULL;
-			}
-#endif
-			vgl_progs[i].frag_coord_flip = NULL;
-			vgl_progs[i].vshader = NULL;
-			vgl_progs[i].fshader = NULL;
-			vgl_progs[i].attached[0] = vgl_progs[i].attached[1] = NULL;
-			vgl_progs[i].linked[0] = vgl_progs[i].linked[1] = NULL;
-			vgl_progs[i].log = NULL;
-			vgl_progs[i].log_text = NULL;
-			vgl_progs[i].vert_uniforms = NULL;
-			vgl_progs[i].frag_uniforms = NULL;
-			vgl_progs[i].unif_vbuffer = NULL;
-			vgl_progs[i].unif_fbuffer = NULL;
-			vgl_progs[i].vert_uniforms_num = 0;
-			vgl_progs[i].frag_uniforms_num = 0;
-			vgl_progs[i].vert_ubos = NULL;
-			vgl_progs[i].frag_ubos = NULL;
-			vgl_progs[i].attr_highest_idx = 0;
-			vgl_progs[i].num_glsl_attr = 0;
-			vgl_progs[i].glsl_attr_map = NULL;
-			vgl_progs[i].is_fbo_float = 0xFF;
+	p->is_fbo_float = 0xFF;
 #ifdef HAVE_ACCURATE_MSAA
-			vgl_progs[i].msaa_mode = VGL_ACTIVE_MSAA_MODE;
+	p->msaa_mode = VGL_ACTIVE_MSAA_MODE;
 #endif
-			for (j = 0; j < VERTEX_ATTRIBS_NUM; j++) {
-				vgl_progs[i].attr[j].regIndex = 0xDEAD;
-			}
-			break;
-		}
+	for (int i = 0; i < VERTEX_ATTRIBS_NUM; i++) {
+		p->attr[i].regIndex = 0xDEAD;
 	}
-#ifndef SKIP_ERROR_HANDLING
-	if (res == 0xFFFFFFFF) {
-		vgl_log("%s:%d %s: Out of programs handles. Consider increasing MAX_CUSTOM_PROGRAMS...\n", __FILE__, __LINE__, __func__);
-		return 0;
-	}
-#endif
-	return res;
+	return res + 1;
 }
 
 GLboolean glIsProgram(GLuint i) {
@@ -1097,10 +1109,7 @@ GLboolean glIsProgram(GLuint i) {
 }
 
 GLboolean glIsShader(GLuint shad) {
-	if (shad > 0 && shad <= MAX_CUSTOM_SHADERS && shaders[shad - 1]) {
-		return GL_TRUE;
-	}
-	return GL_FALSE;
+	return find_shader(shad) ? GL_TRUE : GL_FALSE;
 }
 
 void glGetProgramBinary(GLuint prog, GLsizei bufSize, GLsizei *length, GLenum *binaryFormat, void *binary) {
@@ -1673,7 +1682,7 @@ void glUseProgram(GLuint prog) {
 
 GLuint glGetUniformBlockIndex(GLuint prog, const GLchar *uniformBlockName) {
 	// Grabbing passed program
-	program *p = &vgl_progs[prog - 1];
+	program *p = vgl_progs[prog - 1];
 
 	// Getting the desired location, by instance name first and then by block name
 	for (int by_block_name = 0; by_block_name < 2; by_block_name++) {
@@ -1707,12 +1716,12 @@ void glUniformBlockBinding(GLuint prog, GLuint uniformBlockIndex, GLuint uniform
 
 GLint glGetUniformLocation(GLuint prog, const GLchar *name) {
 #ifndef SKIP_ERROR_HANDLING
-	if (!find_program(prog) || vgl_progs[prog - 1].status != PROG_LINKED) {
+	if (!find_program(prog) || vgl_progs[prog - 1]->status != PROG_LINKED) {
 		SET_GL_ERROR_WITH_RET(GL_INVALID_OPERATION, -1)
 	}
 #endif
 	// Grabbing passed program
-	program *p = &vgl_progs[prog - 1];
+	program *p = vgl_progs[prog - 1];
 
 #ifdef STRICT_UNIFORMS_COMPLIANCE
 	int index = 0;
@@ -2785,11 +2794,11 @@ void glBindAttribLocation(GLuint prog, GLuint index, const GLchar *name) {
 
 GLint glGetAttribLocation(GLuint prog, const GLchar *name) {
 #ifndef SKIP_ERROR_HANDLING
-	if (!find_program(prog) || !vgl_progs[prog - 1].vshader || !vgl_progs[prog - 1].vshader->prog) {
+	if (!find_program(prog) || !vgl_progs[prog - 1]->vshader || !vgl_progs[prog - 1]->vshader->prog) {
 		SET_GL_ERROR_WITH_RET(GL_INVALID_OPERATION, -1)
 	}
 #endif
-	program *p = &vgl_progs[prog - 1];
+	program *p = vgl_progs[prog - 1];
 	const SceGxmProgramParameter *param = backend_program_find_parameter_by_name(p->vshader->prog, name);
 	if (param == NULL || backend_param_category(param) != SCE_GXM_PARAMETER_CATEGORY_ATTRIBUTE) {
 		return -1;
@@ -2960,7 +2969,7 @@ void vglBindAttribLocation(GLuint prog, GLuint index, const GLchar *name, const 
 GLint vglBindPackedAttribLocation(GLuint prog, const GLchar *name, const GLuint num, const GLenum type, GLuint offset, GLint stride) {
 #ifdef ENABLE_LEGACY_PIPELINE
 	// Grabbing passed program
-	program *p = &vgl_progs[prog - 1];
+	program *p = vgl_progs[prog - 1];
 	SceGxmVertexAttribute *attributes = &p->attr[p->attr_idx];
 	SceGxmVertexStream *streams = &p->stream[0];
 

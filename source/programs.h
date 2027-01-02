@@ -26,8 +26,8 @@
 
 #include "shared.h"
 
-#define MAX_CUSTOM_SHADERS 2048 // Maximum number of linkable custom shaders
-#define MAX_CUSTOM_PROGRAMS 1024 // Maximum number of linkable custom programs
+#define SHADERS_STEP 512 // The table of shaders gets longer by this many
+#define PROGRAMS_STEP 128 // The table of programs gets longer by this many
 
 typedef struct {
 	GLuint idx;
@@ -128,7 +128,7 @@ typedef struct {
 #endif
 } program;
 
-extern program vgl_progs[MAX_CUSTOM_PROGRAMS];
+extern program **vgl_progs; // By name - 1
 extern vbo *vgl_ubo_buf[UBOS_NUM]; // Buffers bound with glBindBufferBase and glBindBufferRange
 extern uint32_t vgl_ubo_offset[UBOS_NUM];
 extern uint8_t vgl_tex2d_override; // See vglOverrideTexFormat
